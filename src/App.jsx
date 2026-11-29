@@ -4,6 +4,9 @@ import { saveTokens, loadTokens, clearTokens } from './secureTokens';
 import AuthScreen from './AuthScreen';
 import { SAMPLE_RECIPIENT, SAMPLE_TODO, SAMPLE_BADGE_STYLE } from './sampleData';
 import { fetchEpicPatientProfile, epicInitials } from './epicProfile';
+import EmptyState from './EmptyState';
+import { CARE_TEAM_ROLES, isSharedWithAll, memberRecipientIds, memberAppliesTo, sharingFields, withoutRecipient, sharingLabel } from './careTeam';
+import { Confetti, TodoDone } from './Celebration';
 import { useFieldErrors, FieldError, errBorder, ERROR_RED, requiredError, phoneError, emailError, urlError, firstError } from './validation';
 import { auth, db, storage } from './firebase';
 import { onAuthStateChanged, signOut, updateProfile, sendPasswordResetEmail } from 'firebase/auth';
@@ -19,7 +22,7 @@ import {
   AlertCircle, Bell, Check, Info, ExternalLink, Eye, EyeOff, User,
   Scale, ArrowRightLeft, Users, RotateCcw, Download, Upload,
   Camera, Pencil, Trash2, X, BookMarked, Link2, Share2, Mail, MessageSquare, Search, Copy, MapPin,
-  Pill as PillIcon, RefreshCw, AlarmClock, Activity, LogOut, Sparkles,
+  Pill as PillIcon, RefreshCw, AlarmClock, Activity, LogOut, Sparkles, Stethoscope, StickyNote,
 } from "lucide-react";
 
 // ─── PALETTE ── imported from @shared/theme ────────────────────────────────────
@@ -1867,11 +1870,8 @@ function TodayMedsView({ medications, recipients, medLog, onToggle, onBack }) {
       )}
 
       {total === 0 ? (
-        <div style={{ textAlign:'center', padding:'56px 20px' }}>
-          <PillIcon size={36} color={C.border} style={{ marginBottom:12 }}/>
-          <p style={{ fontSize:15, fontWeight:600, color:C.text, fontFamily:serif, marginBottom:6 }}>No medications added yet</p>
-          <p style={{ fontSize:13, color:C.muted, fontFamily:sans }}>Add medications from a care recipient's profile.</p>
-        </div>
+        <EmptyState icon={PillIcon} title="No medications yet"
+          body="Add medications from a care recipient's profile and today's doses will show up here to check off." />
       ) : (
         groups.filter(g => grouped[g]?.length).map(group => (
           <div key={group} style={{ marginBottom:24 }}>
@@ -2013,6 +2013,12 @@ function HomeTab({ recipients, appointments, logistics, medications, medLog, onG
           <Plus size={13} /> Add event
         </button>
       </div>
+      {sorted.length === 0 && (
+        <div style={{ background: C.card, borderRadius: 18, boxShadow: CARD_SHADOW_SM, marginBottom: 20 }}>
+          <EmptyState size="sm" icon={CalendarDays} title="No upcoming appointments"
+            body="Add visits for the people you care for and they'll show up here." actionLabel="Add event" onAction={() => onShowAddEvent()} />
+        </div>
+      )}
       <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 20 }}>
         {sorted.map(appt => {
           const r   = recipients.find(x => x.id === appt.recipientId);
@@ -2086,6 +2092,12 @@ function RecipientsPage({ recipients, onSelect, onBack, onAdd, onDelete }) {
         </button>
       </div>
 
+      {recipients.length === 0 && (
+        <EmptyState art="people" title="Who are you caring for?"
+          body="Add the people in your care — a parent, sibling, partner, or anyone you support. Aiden will help you track their appointments, medications, doctors, and more."
+          actionLabel="Add your first care recipient" onAction={() => setShowAdd(true)}
+          features={['Track appointments', 'Manage medications', 'Organize doctors', 'Store insurance info']} />
+      )}
       {recipients.map(r => (
         <div key={r.id} style={{ position: "relative", marginBottom: 12 }}>
           <button onClick={() => onSelect(r)} style={{ width: "100%", background: C.card, border: "none", borderRadius: 22, padding: "16px 18px", textAlign: "left", cursor: "pointer", boxShadow: CARD_SHADOW, display: "block" }}>
@@ -2115,9 +2127,9 @@ function RecipientsPage({ recipients, onSelect, onBack, onAdd, onDelete }) {
         </div>
       ))}
 
-      <button onClick={() => setShowAdd(true)} style={{ width: "100%", border: `1.5px solid ${C.rose}`, borderRadius: 22, padding: "14px 18px", background: "none", color: C.rose, fontSize: 13, fontFamily: sans, fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
+      {recipients.length > 0 && <button onClick={() => setShowAdd(true)} style={{ width: "100%", border: `1.5px solid ${C.rose}`, borderRadius: 22, padding: "14px 18px", background: "none", color: C.rose, fontSize: 13, fontFamily: sans, fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
         <Plus size={16} /> Add a care recipient
-      </button>
+      </button>}
 
       {/* Add recipient sheet */}
       {showAdd && (
@@ -2367,7 +2379,103 @@ function MobileCareChangeSheet({ recipientId, onClose, onAdd }) {
 
 const DOC_TYPES = ['Will', 'Power of Attorney', 'Advanced Directive', 'Insurance Card', 'Medical Record', 'Other'];
 
-function RecipientProfile({ r, onBack, onUpdate, onDelete, doctors, onAddDoctor, onUpdateDoctor, onDeleteDoctor, appointments, medSchedules = [], onSaveMedSchedule, onDeleteMedSchedule, onLogMedication, careChanges = [], onAddCareChange, onDeleteCareChange, medications = [], onAddMed, onUpdateMed, onDeleteMed, resources = [], onAddResource, onUpdateResource, onDeleteResource }) {
+// ─── CARE TEAM MEMBER SHEET ───────────────────────────────────────────────────
+function CareTeamSheet({ recipient, recipients = [], initial, onClose, onSave }) {
+  const first = r => r.nickname || r.name.split(" ")[0];
+  const initialIds = initial ? memberRecipientIds(initial) : [String(recipient.id)];
+  const initialMode = initial && isSharedWithAll(initial) ? "all"
+    : (initialIds.length === 1 && initialIds[0] === String(recipient.id)) ? "just" : "some";
+  const [form, setForm] = useState({
+    name: initial?.name || "", role: initial?.role || "Doctor", specialty: initial?.specialty || "",
+    practiceName: initial?.practiceName || "", phone: initial?.phone || "", address: initial?.address || "", notes: initial?.notes || "",
+  });
+  const [mode, setMode]         = useState(initialMode);
+  const [selected, setSelected] = useState(initialIds.length ? initialIds : [String(recipient.id)]);
+  const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
+  const toggle = id => setSelected(p => p.includes(id) ? p.filter(x => x !== id) : [...p, id]);
+  const { errors, check } = useFieldErrors(sub => ({
+    name:    requiredError(form.name, "Name", sub),
+    phone:   phoneError(form.phone, sub),
+    sharing: sub && mode === "some" && selected.length === 0 ? "Choose at least one person" : "",
+  }));
+  function handleSave() {
+    if (!check()) return;
+    const ids = mode === "just" ? [String(recipient.id)] : selected;
+    onSave({
+      name: form.name.trim(), role: form.role, specialty: form.specialty.trim(), practiceName: form.practiceName.trim(),
+      phone: form.phone.trim(), address: form.address.trim(), notes: form.notes.trim(),
+      ...sharingFields(mode === "all", ids),
+    });
+  }
+  const label = t => <p style={{ fontSize: 11, fontWeight: 700, color: C.mutedLight, letterSpacing: 0.8, textTransform: "uppercase", fontFamily: sans, marginBottom: 6 }}>{t}</p>;
+  const inp = err => ({ width: "100%", background: "#f7f5f2", border: `1px solid ${err ? ERROR_RED : C.border}`, borderRadius: 12, padding: "11px 14px", fontSize: 14, fontFamily: sans, color: C.text, outline: "none", boxSizing: "border-box" });
+  const option = (value, title, hint) => (
+    <button key={value} type="button" onClick={() => setMode(value)}
+      style={{ display: "flex", alignItems: "flex-start", gap: 10, width: "100%", textAlign: "left", padding: "11px 12px", borderRadius: 12, border: `1.5px solid ${mode === value ? C.rose : C.border}`, background: mode === value ? C.roseLight : "#fff", cursor: "pointer", fontFamily: sans }}>
+      <span style={{ width: 18, height: 18, borderRadius: "50%", border: `2px solid ${mode === value ? C.roseDark : C.border}`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, marginTop: 1 }}>
+        {mode === value && <span style={{ width: 8, height: 8, borderRadius: "50%", background: C.roseDark }} />}
+      </span>
+      <span>
+        <span style={{ display: "block", fontSize: 13, fontWeight: 700, color: C.text }}>{title}</span>
+        {hint && <span style={{ display: "block", fontSize: 12, color: C.muted, marginTop: 2 }}>{hint}</span>}
+      </span>
+    </button>
+  );
+  return (
+    <div style={{ position: "fixed", inset: 0, zIndex: 300, display: "flex", flexDirection: "column", justifyContent: "flex-end" }}>
+      <div style={{ position: "absolute", inset: 0, background: "rgba(38,32,26,0.45)" }} onClick={onClose} />
+      <div style={{ position: "relative", background: C.card, borderRadius: "22px 22px 0 0", padding: "24px 20px 0", zIndex: 1, maxHeight: "90vh", overflowY: "auto" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
+          <p style={{ fontSize: 17, fontWeight: 700, color: C.text, fontFamily: serif }}>{initial ? "Edit care team member" : "Add care team member"}</p>
+          <button onClick={onClose} style={{ background: "none", border: "none", cursor: "pointer", padding: 4 }}><X size={18} color={C.muted} /></button>
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+          <div>{label("Name *")}<input value={form.name} onChange={e => set("name", e.target.value)} placeholder="Dr. Sarah Chen" style={inp(errors.name)} /><FieldError msg={errors.name} /></div>
+          <div>{label("Role")}
+            <select value={form.role} onChange={e => set("role", e.target.value)} style={inp()}>
+              {CARE_TEAM_ROLES.map(r => <option key={r} value={r}>{r}</option>)}
+            </select>
+          </div>
+          <div>{label("Specialty")}<input value={form.specialty} onChange={e => set("specialty", e.target.value)} placeholder="Cardiologist" style={inp()} /></div>
+          <div>{label("Practice / agency")}<input value={form.practiceName} onChange={e => set("practiceName", e.target.value)} placeholder="Riverside Medical Group" style={inp()} /></div>
+          <div>{label("Phone")}<input type="tel" value={form.phone} onChange={e => set("phone", e.target.value)} placeholder="(555) 000-0000" style={inp(errors.phone)} /><FieldError msg={errors.phone} /></div>
+          <div>{label("Address")}<input value={form.address} onChange={e => set("address", e.target.value)} placeholder="123 Main St, Atlanta, GA" style={inp()} /></div>
+          <div>{label("Notes")}<textarea value={form.notes} onChange={e => set("notes", e.target.value)} placeholder="Office hours, how to reach them…" rows={2} style={{ ...inp(), resize: "none", lineHeight: 1.6 }} /></div>
+          <div>
+            {label("Who do they care for?")}
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {option("just", `Just ${first(recipient)}`)}
+              {recipients.length > 1 && option("some", "Specific people", "Pick who this person helps care for")}
+              {mode === "some" && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 8, padding: "2px 0 0 28px" }}>
+                  {recipients.map(rr => {
+                    const id = String(rr.id); const on = selected.includes(id);
+                    return (
+                      <button key={id} type="button" onClick={() => toggle(id)}
+                        style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "6px 12px", borderRadius: 20, border: `1.5px solid ${on ? C.roseDark : C.border}`, background: on ? C.roseLight : "#fff", color: on ? C.roseDark : C.muted, fontSize: 12, fontWeight: 700, fontFamily: sans, cursor: "pointer" }}>
+                        {on && <Check size={11} />}{first(rr)}
+                      </button>
+                    );
+                  })}
+                  <FieldError msg={errors.sharing} style={{ width: "100%" }} />
+                </div>
+              )}
+              {option("all", "Everyone I care for", "Includes anyone you add later")}
+            </div>
+          </div>
+        </div>
+        <SheetFooter>
+          <button onClick={onClose} style={{ flex: 1, background: C.bg, color: C.muted, border: `1px solid ${C.border}`, borderRadius: 14, padding: "12px 0", fontWeight: 600, fontFamily: sans, fontSize: 14, cursor: "pointer" }}>Cancel</button>
+          <button onClick={handleSave} style={{ flex: 2, background: C.roseDark, color: "#fff", border: "none", borderRadius: 14, padding: "12px 0", fontWeight: 700, fontFamily: sans, fontSize: 14, cursor: "pointer" }}>
+            {initial ? "Save changes" : "Add to care team"}
+          </button>
+        </SheetFooter>
+      </div>
+    </div>
+  );
+}
+
+function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doctors, onAddDoctor, onUpdateDoctor, onDeleteDoctor, appointments, medSchedules = [], onSaveMedSchedule, onDeleteMedSchedule, onLogMedication, careChanges = [], onAddCareChange, onDeleteCareChange, medications = [], onAddMed, onUpdateMed, onDeleteMed, resources = [], onAddResource, onUpdateResource, onDeleteResource }) {
   const [tab, setTab] = useState("overview");
   const [data, setData] = useState({ ...r });
   const [editSection, setEditSection] = useState(null);
@@ -2383,9 +2491,8 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, doctors, onAddDoctor,
   const [weeklyCareCustom, setWeeklyCareCustom] = useState('');
   const [showInsuranceModal, setShowInsuranceModal] = useState(false);
   const [showChangeSheet, setShowChangeSheet]       = useState(false);
-  const [editDoctorId, setEditDoctorId]             = useState(null);
-  const [editDoctorBuf, setEditDoctorBuf]           = useState({});
-  const [deleteDoctorId, setDeleteDoctorId]         = useState(null);
+  const [teamSheet, setTeamSheet]                   = useState(false); // false | 'new' | member being edited
+  const [removingMember, setRemovingMember]         = useState(null);
   const [editMobility, setEditMobility]             = useState(false);
   const [guidance, setGuidance]                     = useState(null);   // array of {title, items}
   const [guidanceLoading, setGuidanceLoading]       = useState(false);
@@ -2485,7 +2592,7 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, doctors, onAddDoctor,
   }
 
   const col = rColor(data.id);
-  const myDoctors = doctors.filter(d => d.recipientId === data.id);
+  const myDoctors = doctors.filter(d => memberAppliesTo(d, data.id));
   const now = Date.now();
   const myAppts = appointments
     .filter(a => a.recipientId === data.id)
@@ -2740,7 +2847,7 @@ Respond with ONLY a valid JSON array. No markdown fences, no other text.`;
         </div>
 
         <div style={{ display: "flex", borderTop: "1px solid rgba(0,0,0,0.06)" }}>
-          {[{id:"overview",label:"Overview"},{id:"guidance",label:"Guidance"},{id:"changes",label:"Changes"},{id:"notes",label:"Notes"},{id:"docs",label:"Docs"},{id:"resources",label:"Library"}].map(t => (
+          {[{id:"overview",label:"Overview"},{id:"team",label:"Team"},{id:"guidance",label:"Guidance"},{id:"changes",label:"Changes"},{id:"notes",label:"Notes"},{id:"docs",label:"Docs"},{id:"resources",label:"Library"}].map(t => (
             <button key={t.id} onClick={() => { setTab(t.id); setEditSection(null); }} style={{ flex: 1, padding: "11px 2px", background: "none", border: "none", fontWeight: tab === t.id ? 700 : 400, fontSize: 11, color: tab === t.id ? C.text : C.muted, fontFamily: sans, cursor: "pointer", borderBottom: tab === t.id ? `2px solid ${col}` : "2px solid transparent" }}>
               {t.label}
             </button>
@@ -2906,7 +3013,7 @@ Respond with ONLY a valid JSON array. No markdown fences, no other text.`;
                 <EditBtn col={col} onClick={() => startEdit("conditions", { newItem: "" })} />
               </div>
               {data.conditions.length === 0 && editSection !== "conditions" && (
-                <p style={{ fontSize: 13, color: C.mutedLight, fontFamily: sans }}>No conditions added — tap Edit to add.</p>
+                <EmptyState size="sm" icon={Activity} title="No conditions yet" body="Adding conditions unlocks tailored guidance and helps others understand their needs." actionLabel="Add conditions" actionIcon={Pencil} onAction={() => startEdit("conditions", { newItem: "" })} />
               )}
               {data.conditions.map((c, i) => (
                 <div key={i} style={rowStyle(i === data.conditions.length - 1 && editSection !== "conditions")}>
@@ -2945,7 +3052,7 @@ Respond with ONLY a valid JSON array. No markdown fences, no other text.`;
                     </button>
                   </div>
                   {recipMeds.length === 0 && (
-                    <p style={{ fontSize:13, color:C.muted, fontFamily:sans, fontStyle:'italic', paddingBottom:4 }}>No medications added yet.</p>
+                    <EmptyState size="sm" icon={PillIcon} title="No medications yet" body="Track doses, times and refill dates in one place." actionLabel="Add medication" onAction={() => setMedSheet('new')} />
                   )}
                   {recipMeds.map((med, i) => {
                     const days     = daysUntil(med.refillDate);
@@ -3067,80 +3174,6 @@ Respond with ONLY a valid JSON array. No markdown fences, no other text.`;
               </div>
             )}
 
-            {/* Doctors */}
-            <Card style={{ marginBottom: 12 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-                <SectionLabel>Doctors</SectionLabel>
-                <button onClick={() => { setEditDoctorId("new"); setEditDoctorBuf({ name: "", specialty: "", practiceName: "", phone: "", notes: "" }); setEditSection(null); }} style={{ background: "none", border: "none", color: col, fontSize: 12, fontFamily: sans, fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", gap: 3, marginTop: -12 }}><Plus size={12} /> Add</button>
-              </div>
-              {myDoctors.length === 0 && editDoctorId !== "new" && (
-              <p style={{ fontSize: 13, color: C.mutedLight, fontFamily: sans }}>No doctors added — tap Add to add a care team member.</p>
-            )}
-            {myDoctors.map((d, i) => {
-                const isEditing = editDoctorId === d.id;
-                const isDeleting = deleteDoctorId === d.id;
-                const isLast = i === myDoctors.length - 1 && editDoctorId !== "new";
-                return (
-                  <div key={d.id}>
-                    {isEditing ? (
-                      <div style={{ display: "flex", flexDirection: "column", gap: 7, padding: "10px 0", borderBottom: isLast ? "none" : `1px solid ${C.bg}` }}>
-                        <EditInput value={editDoctorBuf.name ?? ""} onChange={v => setEditDoctorBuf(b => ({ ...b, name: v }))} placeholder="Doctor name" />
-                        <EditInput value={editDoctorBuf.specialty ?? ""} onChange={v => setEditDoctorBuf(b => ({ ...b, specialty: v }))} placeholder="Specialty" />
-                        <EditInput value={editDoctorBuf.practiceName ?? ""} onChange={v => setEditDoctorBuf(b => ({ ...b, practiceName: v }))} placeholder="Practice name (optional)" />
-                        <EditInput value={editDoctorBuf.phone ?? ""} onChange={v => setEditDoctorBuf(b => ({ ...b, phone: v }))} placeholder="Phone number" />
-                        <EditInput value={editDoctorBuf.notes ?? ""} onChange={v => setEditDoctorBuf(b => ({ ...b, notes: v }))} placeholder="Notes (optional)" />
-                        <SaveCancelRow col={col}
-                          onSave={() => { if (editDoctorBuf.name?.trim()) onUpdateDoctor?.(d.id, editDoctorBuf); setEditDoctorId(null); }}
-                          onCancel={() => setEditDoctorId(null)} />
-                      </div>
-                    ) : isDeleting ? (
-                      <div style={{ ...rowStyle(isLast), flexWrap: "wrap", gap: 8 }}>
-                        <span style={{ fontSize: 12, fontWeight: 600, color: C.text, fontFamily: sans, flex: 1 }}>Remove <strong>{d.name}</strong>?</span>
-                        <div style={{ display: "flex", gap: 6 }}>
-                          <button onClick={() => { onDeleteDoctor?.(d.id); setDeleteDoctorId(null); }} style={{ background: C.coral, color: "white", border: "none", borderRadius: 8, padding: "5px 12px", fontSize: 11, fontWeight: 700, fontFamily: sans, cursor: "pointer" }}>Remove</button>
-                          <button onClick={() => setDeleteDoctorId(null)} style={{ background: C.bg, color: C.muted, border: "none", borderRadius: 8, padding: "5px 12px", fontSize: 11, fontFamily: sans, cursor: "pointer" }}>Cancel</button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div style={rowStyle(isLast)}>
-                        <div style={{ flex: 1 }}>
-                          <p style={{ fontSize: 14, fontWeight: 600, color: C.text, fontFamily: sans }}>{d.name}</p>
-                          {d.specialty && <p style={{ fontSize: 12, color: col, fontFamily: sans }}>{d.specialty}</p>}
-                          {d.practiceName && <p style={{ fontSize: 11, color: C.mutedLight, fontFamily: sans }}>{d.practiceName}</p>}
-                          {d.notes && <p style={{ fontSize: 11, color: C.mutedLight, fontFamily: sans }}>{d.notes}</p>}
-                        </div>
-                        <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
-                          {d.phone && (
-                            <a href={`tel:${d.phone}`} style={{ width: 32, height: 32, background: col + "14", border: "none", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", textDecoration: "none" }}>
-                              <Phone size={13} color={col} />
-                            </a>
-                          )}
-                          <button onClick={() => { setEditDoctorId(d.id); setEditDoctorBuf({ name: d.name, specialty: d.specialty, practiceName: d.practiceName||"", phone: d.phone, notes: d.notes }); }} style={{ width: 32, height: 32, background: C.bg, border: "none", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
-                            <Pencil size={12} color={C.muted} />
-                          </button>
-                          <button onClick={() => setDeleteDoctorId(d.id)} style={{ width: 32, height: 32, background: C.bg, border: "none", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
-                            <Trash2 size={12} color={C.mutedLight} />
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-              {editDoctorId === "new" && (
-                <div style={{ marginTop: myDoctors.length > 0 ? 10 : 0, display: "flex", flexDirection: "column", gap: 7, borderTop: myDoctors.length > 0 ? `1px solid ${C.bg}` : "none", paddingTop: myDoctors.length > 0 ? 12 : 0 }}>
-                  <EditInput value={editDoctorBuf.name ?? ""} onChange={v => setEditDoctorBuf(b => ({ ...b, name: v }))} placeholder="Doctor name" />
-                  <EditInput value={editDoctorBuf.specialty ?? ""} onChange={v => setEditDoctorBuf(b => ({ ...b, specialty: v }))} placeholder="Specialty" />
-                  <EditInput value={editDoctorBuf.practiceName ?? ""} onChange={v => setEditDoctorBuf(b => ({ ...b, practiceName: v }))} placeholder="Practice name (optional)" />
-                  <EditInput value={editDoctorBuf.phone ?? ""} onChange={v => setEditDoctorBuf(b => ({ ...b, phone: v }))} placeholder="Phone number" />
-                  <EditInput value={editDoctorBuf.notes ?? ""} onChange={v => setEditDoctorBuf(b => ({ ...b, notes: v }))} placeholder="Notes (optional)" />
-                  <SaveCancelRow col={col}
-                    onSave={() => { if (editDoctorBuf.name?.trim()) onAddDoctor?.({ ...editDoctorBuf, recipientId: data.id }); setEditDoctorId(null); }}
-                    onCancel={() => setEditDoctorId(null)} />
-                </div>
-              )}
-            </Card>
-
             {/* Insurance Plans */}
             <Card style={{ marginBottom: 12 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
@@ -3150,7 +3183,7 @@ Respond with ONLY a valid JSON array. No markdown fences, no other text.`;
                 </button>
               </div>
               {(data.insurancePlans ?? []).length === 0
-                ? <p style={{ fontSize: 13, color: C.mutedLight, fontFamily: sans }}>No plans added — tap Manage to add insurance.</p>
+                ? <EmptyState size="sm" icon={Shield} title="No insurance yet" body="Add plans to see what's covered and who to call." actionLabel="Add insurance" onAction={() => setShowInsuranceModal(true)} />
                 : (data.insurancePlans ?? []).map((key, idx) => {
                     const info = INSURANCE_INFO[key];
                     const isLast = idx === data.insurancePlans.length - 1;
@@ -3202,6 +3235,95 @@ Respond with ONLY a valid JSON array. No markdown fences, no other text.`;
         )}
 
         {/* ── GUIDANCE ─────────────────────────────────────────────────── */}
+        {/* ── CARE TEAM ───────────────────────────────────────────────── */}
+        {tab === "team" && (
+          <>
+            {teamSheet && (
+              <CareTeamSheet recipient={data} recipients={recipients} initial={teamSheet === "new" ? null : teamSheet}
+                onClose={() => setTeamSheet(false)}
+                onSave={m => { if (teamSheet === "new") onAddDoctor?.(m); else onUpdateDoctor?.(teamSheet.id, m); setTeamSheet(false); }} />
+            )}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12, gap: 10 }}>
+              <div>
+                <p style={{ fontSize: 15, fontWeight: 700, color: C.text, fontFamily: serif }}>{data.nickname || data.name.split(" ")[0]}'s care team</p>
+                <p style={{ fontSize: 12, color: C.muted, fontFamily: sans, marginTop: 2 }}>Doctors, nurses, therapists and more</p>
+              </div>
+              {myDoctors.length > 0 && (
+                <button onClick={() => setTeamSheet("new")} style={{ display: "flex", alignItems: "center", gap: 4, background: col, color: "#fff", border: "none", borderRadius: 14, padding: "7px 12px", fontSize: 12, fontWeight: 700, fontFamily: sans, cursor: "pointer", flexShrink: 0 }}>
+                  <Plus size={13} /> Add
+                </button>
+              )}
+            </div>
+            {myDoctors.length === 0 ? (
+              <Card>
+                <EmptyState size="sm" icon={Stethoscope} title="Build the care team"
+                  body="Add doctors, nurses and specialists so their details are close at hand. Someone who helps more than one person can be shared."
+                  actionLabel="Add member" onAction={() => setTeamSheet("new")} />
+              </Card>
+            ) : myDoctors.map(d => {
+              const shared = sharingLabel(d, recipients, data.id);
+              const multi = isSharedWithAll(d) ? recipients.length > 1 : memberRecipientIds(d).length > 1;
+              const sub = [d.role && d.role !== "Doctor" ? d.role : null, d.specialty].filter(Boolean).join(" · ");
+              const firstName = data.nickname || data.name.split(" ")[0];
+              return (
+                <Card key={d.id} style={{ marginBottom: 10 }}>
+                  {removingMember === d.id ? (
+                    <div>
+                      <p style={{ fontSize: 13, fontWeight: 600, color: C.text, fontFamily: sans, marginBottom: 10 }}>
+                        {multi ? <>Remove <strong>{d.name}</strong> from {firstName}'s team, or delete them for everyone?</> : <>Remove <strong>{d.name}</strong> from the care team?</>}
+                      </p>
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                        {multi && (
+                          <button onClick={() => { const f = withoutRecipient(d, data.id, recipients); if (f) onUpdateDoctor?.(d.id, f); else onDeleteDoctor?.(d.id); setRemovingMember(null); }}
+                            style={{ background: C.roseLight, color: C.roseDark, border: "none", borderRadius: 10, padding: "7px 12px", fontSize: 12, fontWeight: 700, fontFamily: sans, cursor: "pointer" }}>
+                            Remove from {firstName}
+                          </button>
+                        )}
+                        <button onClick={() => { onDeleteDoctor?.(d.id); setRemovingMember(null); }}
+                          style={{ background: C.coral, color: "#fff", border: "none", borderRadius: 10, padding: "7px 12px", fontSize: 12, fontWeight: 700, fontFamily: sans, cursor: "pointer" }}>
+                          {multi ? "Delete for everyone" : "Remove"}
+                        </button>
+                        <button onClick={() => setRemovingMember(null)} style={{ background: C.bg, color: C.muted, border: "none", borderRadius: 10, padding: "7px 12px", fontSize: 12, fontFamily: sans, cursor: "pointer" }}>Cancel</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ display: "flex", alignItems: "flex-start", gap: 12 }}>
+                      <div style={{ width: 38, height: 38, borderRadius: "50%", background: col + "18", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                        <Stethoscope size={16} color={col} />
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <p style={{ fontSize: 14, fontWeight: 600, color: C.text, fontFamily: sans }}>{d.name}</p>
+                        {sub && <p style={{ fontSize: 12, color: col, fontFamily: sans, marginTop: 1 }}>{sub}</p>}
+                        {d.practiceName && <p style={{ fontSize: 11, color: C.muted, fontFamily: sans, marginTop: 1 }}>{d.practiceName}</p>}
+                        {(d.phone || d.address) && <p style={{ fontSize: 11, color: C.muted, fontFamily: sans, marginTop: 1 }}>{d.phone}{d.phone && d.address ? " · " : ""}{d.address}</p>}
+                        {d.notes && <p style={{ fontSize: 11, color: C.mutedLight, fontFamily: sans, marginTop: 3 }}>{d.notes}</p>}
+                        {shared && (
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: 4, marginTop: 6, background: C.bg, color: C.muted, borderRadius: 12, padding: "2px 8px", fontSize: 10, fontWeight: 600, fontFamily: sans }}>
+                            <Users size={10} /> {shared}
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
+                        {d.phone && (
+                          <a href={`tel:${d.phone}`} style={{ width: 32, height: 32, background: col + "14", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", textDecoration: "none" }}>
+                            <Phone size={13} color={col} />
+                          </a>
+                        )}
+                        <button onClick={() => setTeamSheet(d)} style={{ width: 32, height: 32, background: C.bg, border: "none", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
+                          <Pencil size={12} color={C.muted} />
+                        </button>
+                        <button onClick={() => setRemovingMember(d.id)} style={{ width: 32, height: 32, background: C.bg, border: "none", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
+                          <Trash2 size={12} color={C.mutedLight} />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </Card>
+              );
+            })}
+          </>
+        )}
+
         {tab === "guidance" && (
           <>
             {/* Header + button */}
@@ -3255,11 +3377,9 @@ Respond with ONLY a valid JSON array. No markdown fences, no other text.`;
 
             {/* Empty state before first generation */}
             {!guidanceLoading && !guidance && !guidanceError && (
-              <div style={{ textAlign: "center", padding: "32px 0", color: C.mutedLight }}>
-                <Sparkles size={32} style={{ marginBottom: 12, opacity: 0.3 }} />
-                <p style={{ fontSize: 14, fontWeight: 600, color: C.muted, fontFamily: sans, marginBottom: 4 }}>No guidance generated yet</p>
-                <p style={{ fontSize: 12, fontFamily: sans }}>Tap "Get latest guidance" above to generate personalized recommendations.</p>
-              </div>
+              <EmptyState size="sm" icon={Sparkles} title="Personalized guidance"
+                body="Aiden can suggest practical next steps based on this person's conditions, medications and recent changes."
+                actionLabel="Get guidance" actionIcon={Sparkles} onAction={generateGuidance} />
             )}
           </>
         )}
@@ -3282,7 +3402,7 @@ Respond with ONLY a valid JSON array. No markdown fences, no other text.`;
             </div>
             {careChanges.filter(c => c.recipientId === data.id).length === 0
               ? (
-                <Card><p style={{ fontSize: 13, color: C.mutedLight, textAlign: 'center', padding: '12px 0', fontFamily: sans }}>No changes logged yet — tap "Log" to record an update.</p></Card>
+                <Card><EmptyState size="sm" icon={Activity} title="No changes logged yet" body="Record health updates, moves and medication changes to build a timeline for doctors." actionLabel="Log a change" onAction={() => setShowChangeSheet(true)} /></Card>
               )
               : careChanges
                   .filter(c => c.recipientId === data.id)
@@ -3390,9 +3510,9 @@ Respond with ONLY a valid JSON array. No markdown fences, no other text.`;
                   <div style={{ marginTop: 8 }}>
                     {data.notes
                       ? <p style={{ fontSize: 14, color: "#4a4038", lineHeight: 1.8, fontFamily: sans, marginBottom: 12 }}>{data.notes}</p>
-                      : <p style={{ fontSize: 13, color: C.mutedLight, fontFamily: sans, marginBottom: 12 }}>No notes yet — tap Edit to add.</p>
+                      : <EmptyState size="sm" icon={StickyNote} title="No notes yet" body="Jot down routines, preferences and anything others should know." actionLabel="Add notes" actionIcon={Pencil} onAction={() => startEdit("notes", { notes: data.notes })} />
                     }
-                    <button onClick={() => startEdit("notes", { notes: data.notes })} style={{ background: col + "14", border: "none", borderRadius: 10, padding: "5px 14px", color: col, fontSize: 12, fontFamily: sans, fontWeight: 600, cursor: "pointer" }}>Edit</button>
+                    {data.notes && <button onClick={() => startEdit("notes", { notes: data.notes })} style={{ background: col + "14", border: "none", borderRadius: 10, padding: "5px 14px", color: col, fontSize: 12, fontFamily: sans, fontWeight: 600, cursor: "pointer" }}>Edit</button>}
                   </div>
                 )
               )}
@@ -3448,11 +3568,9 @@ Respond with ONLY a valid JSON array. No markdown fences, no other text.`;
             )}
 
             {!rdocsLoading && rdocs.length === 0 && !rdocError && (
-              <div style={{ textAlign: "center", padding: "40px 0", color: C.mutedLight }}>
-                <FileText size={32} style={{ marginBottom: 12, opacity: 0.3 }} />
-                <p style={{ fontSize: 14, fontWeight: 600, fontFamily: sans, marginBottom: 4, color: C.muted }}>No documents yet</p>
-                <p style={{ fontSize: 12, fontFamily: sans }}>Upload a PDF, image, or Word doc above.</p>
-              </div>
+              <EmptyState size="sm" icon={FileText} title="No documents yet"
+                body="Upload wills, directives, insurance cards or medical records — PDF, image or Word doc."
+                actionLabel="Upload a document" actionIcon={Upload} onAction={() => setRdocTypePick(true)} />
             )}
 
             {!rdocsLoading && rdocs.map(d => {
@@ -3522,11 +3640,9 @@ Respond with ONLY a valid JSON array. No markdown fences, no other text.`;
             )}
 
             {myResources.length === 0 && (
-              <div style={{ textAlign: "center", padding: "40px 0" }}>
-                <BookMarked size={32} color={C.mutedLight} style={{ marginBottom: 12, opacity: 0.4 }} />
-                <p style={{ fontSize: 14, fontWeight: 600, color: C.muted, fontFamily: sans, marginBottom: 4 }}>No links yet</p>
-                <p style={{ fontSize: 12, color: C.mutedLight, fontFamily: sans }}>Save useful websites, articles, or contacts for {data.nickname || data.name.split(" ")[0]}.</p>
-              </div>
+              <EmptyState size="sm" icon={BookMarked} title="No links yet"
+                body={`Save useful websites, articles or contacts for ${data.nickname || data.name.split(" ")[0]}.`}
+                actionLabel="Add a link" onAction={() => setResourceSheet("new")} />
             )}
 
             {myResources.map(res => {
@@ -4060,7 +4176,9 @@ function CalendarTab({ appointments, recipients, onShowAddEvent, onUpdateAppt, o
             <Plus size={13}/> Add event
           </button>
         </div>
-        {upcomingMonth.length === 0 && pastMonth.length === 0
+        {appointments.length === 0
+          ? <EmptyState size="sm" icon={CalendarDays} title="Your calendar is clear" body="Add appointments for the people you care for and Aiden will keep track of times, places and reminders." actionLabel="Add an event" onAction={() => onShowAddEvent()} />
+          : upcomingMonth.length === 0 && pastMonth.length === 0
           ? <p style={{ textAlign:"center", color:C.mutedLight, fontFamily:sans, fontSize:13, padding:24 }}>No appointments this month</p>
           : (
             <>
@@ -4154,9 +4272,9 @@ function fmtDocSize(bytes) {
   return `${(b/(1024*1024)).toFixed(1)} MB`;
 }
 
-function ListTab({ logistics, onUpdateLogistic, onAddLogistic, doctors, onAddDoctor, onUpdateDoctor, onDeleteDoctor, recipients = [], user }) {
-  const [sub, setSub] = useState("logistics");
+function ListTab({ logistics, onUpdateLogistic, onAddLogistic, recipients = [], user }) {
   const [adding, setAdding] = useState(false);
+  const [confettiKey, setConfettiKey] = useState(0);
   const [newItem, setNewItem] = useState("");
   const [newItemRecipId, setNewItemRecipId] = useState(null);
   const [filterRecipId, setFilterRecipId] = useState(null);
@@ -4186,127 +4304,16 @@ function ListTab({ logistics, onUpdateLogistic, onAddLogistic, doctors, onAddDoc
     setEditingId(null);
   }
 
-  // ── Doctor modal state ───────────────────────────────────────────────────────
-  const BLANK_DR = { name: "", specialty: "", practiceName: "", phone: "", address: "", notes: "", recipientId: "" };
-  const [doctorModal, setDoctorModal] = useState(null); // null | 'add' | doctor-object
-  const [doctorBuf, setDoctorBuf]     = useState(BLANK_DR);
-  // removingDr: { id, phase: 'show' | 'collapse' }
-  const [removingDr, setRemovingDr]   = useState(null);
-
-  const { errors: drErrors, check: checkDr, reset: resetDrErrors } = useFieldErrors(sub => ({
-    name:  requiredError(doctorBuf.name, 'Name', sub),
-    phone: phoneError(doctorBuf.phone, sub),
-  }));
-  function openAddDr()   { resetDrErrors(); setDoctorBuf(BLANK_DR); setDoctorModal("add"); }
-  function openEditDr(d) { resetDrErrors(); setDoctorBuf({ name: d.name||"", specialty: d.specialty||"", practiceName: d.practiceName||"", phone: d.phone||"", address: d.address||"", notes: d.notes||"", recipientId: d.recipientId||"" }); setDoctorModal(d); }
-  function closeDrModal() { setDoctorModal(null); }
-  function saveDrModal() {
-    if (!checkDr()) return;
-    if (doctorModal === "add") onAddDoctor?.({ ...doctorBuf, name: doctorBuf.name.trim() });
-    else onUpdateDoctor?.(doctorModal.id, { ...doctorBuf, name: doctorBuf.name.trim() });
-    closeDrModal();
-  }
-
-  function handleDeleteDr(id) {
-    setRemovingDr({ id, phase: "show" });
-    // After 2s, start collapse animation, then fire delete
-    setTimeout(() => {
-      setRemovingDr(r => r?.id === id ? { ...r, phase: "collapse" } : r);
-      setTimeout(() => {
-        onDeleteDoctor?.(id);
-        setRemovingDr(null);
-      }, 380);
-    }, 2000);
-  }
-
-  // ── Documents state ─────────────────────────────────────────────────────────
-  const [docs, setDocs] = useState([]);
-  const [docsLoading, setDocsLoading] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [deletingDoc, setDeletingDoc] = useState(null);
-  const [docError, setDocError] = useState("");
-  const [uploadRecipId, setUploadRecipId] = useState(null);
-  const fileInputRef = useRef(null);
-
   const allDone = logistics.filter(l => l.completed).length;
   const pct = logistics.length ? Math.round((allDone / logistics.length) * 100) : 0;
 
   const incomplete = (filterRecipId ? logistics.filter(l => l.recipientId === filterRecipId) : logistics).filter(l => !l.completed);
   const complete   = (filterRecipId ? logistics.filter(l => l.recipientId === filterRecipId) : logistics).filter(l => l.completed);
-  const filteredDoctors = filterRecipId ? doctors.filter(d => d.recipientId === filterRecipId) : doctors;
-  const filteredDocs    = filterRecipId ? docs.filter(d => d.recipientId === filterRecipId) : docs;
-
-  // ── Load docs when tab opened ───────────────────────────────────────────────
-  useEffect(() => {
-    if (sub === "documents" && user) loadDocs();
-  }, [sub, user]);
-
-  async function loadDocs() {
-    setDocsLoading(true);
-    setDocError("");
-    try {
-      const folder = storageRef(storage, `users/${user.uid}/documents`);
-      const result = await listAll(folder);
-      const items  = await Promise.all(
-        result.items.map(async itemRef => {
-          const [meta, url] = await Promise.all([getMetadata(itemRef), getDownloadURL(itemRef)]);
-          return {
-            fullPath:    itemRef.fullPath,
-            ref:         itemRef,
-            name:        meta.customMetadata?.originalName ?? itemRef.name,
-            size:        meta.size,
-            uploadedAt:  meta.timeCreated,
-            contentType: meta.contentType,
-            recipientId: meta.customMetadata?.recipientId ? meta.customMetadata.recipientId : null,
-            url,
-          };
-        })
-      );
-      items.sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt));
-      setDocs(items);
-    } catch {
-      setDocError("Could not load documents. Check Firebase Storage rules.");
-    }
-    setDocsLoading(false);
-  }
-
-  async function handleUpload(e) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file || !user) return;
-    setUploading(true);
-    setDocError("");
-    try {
-      const path = `users/${user.uid}/documents/${Date.now()}_${file.name}`;
-      const fRef = storageRef(storage, path);
-      const customMeta = { originalName: file.name };
-      if (uploadRecipId) customMeta.recipientId = String(uploadRecipId);
-      await uploadBytes(fRef, file, { customMetadata: customMeta });
-      await loadDocs();
-    } catch {
-      setDocError("Upload failed — please try again.");
-    }
-    setUploading(false);
-  }
-
-  async function handleDeleteDoc(d) {
-    try {
-      await deleteObject(d.ref);
-      setDocs(prev => prev.filter(x => x.fullPath !== d.fullPath));
-      setDeletingDoc(null);
-    } catch {
-      setDocError("Could not delete document.");
-    }
-  }
-
-  function handleDownload(d) {
-    const a = document.createElement("a");
-    a.href = d.url; a.download = d.name; a.target = "_blank"; a.rel = "noopener noreferrer";
-    document.body.appendChild(a); a.click(); document.body.removeChild(a);
-  }
 
   function handleToggle(item) {
     if (!item.completed) {
+      // Checking off the last open item on the whole list → celebrate
+      if (!logistics.some(l => !l.completed && l.id !== item.id)) setConfettiKey(Date.now());
       onUpdateLogistic(item.id, { completed: true });
     } else {
       setRestoreId(item.id);
@@ -4319,20 +4326,14 @@ function ListTab({ logistics, onUpdateLogistic, onAddLogistic, doctors, onAddDoc
 
   return (
     <div>
+      {confettiKey > 0 && <Confetti key={confettiKey} />}
       <div style={{ padding: "20px 18px 0" }}>
         <h1 style={{ fontSize: 24, fontWeight: 600, color: C.text, fontFamily: serif, letterSpacing: -0.5, marginBottom: 16 }}>To Do</h1>
-      </div>
-      <div style={{ background: C.card, borderBottom: `1px solid ${C.bg}`, display: "flex" }}>
-        {[{ id: "logistics", label: "Checklist" }, { id: "doctors", label: "Doctors" }, { id: "documents", label: "Documents" }].map(t => (
-          <button key={t.id} onClick={() => { setSub(t.id); setFilterRecipId(null); }} style={{ flex: 1, padding: "13px 8px", background: "none", border: "none", fontWeight: sub === t.id ? 700 : 400, fontSize: 12, color: sub === t.id ? C.rose : C.mutedLight, fontFamily: sans, borderBottom: sub === t.id ? `2px solid ${C.rose}` : "2px solid transparent", cursor: "pointer" }}>
-            {t.label}
-          </button>
-        ))}
       </div>
 
       <div style={{ padding: "18px 18px" }}>
         {/* ── CHECKLIST ───────────────────────────────────────────────────────── */}
-        {sub === "logistics" && (
+        {(
           <>
             <Card style={{ marginBottom: 16, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
               <div>
@@ -4404,11 +4405,17 @@ function ListTab({ logistics, onUpdateLogistic, onAddLogistic, doctors, onAddDoc
               );
             })}
 
-            {incomplete.length === 0 && (
+            {incomplete.length === 0 && (filterRecipId ? (
               <p style={{ textAlign: "center", color: C.mutedLight, fontSize: 13, fontFamily: sans, padding: "12px 0" }}>
-                {filterRecipId ? "No items for this person." : "All done! 🎉"}
+                {logistics.some(l => l.recipientId === filterRecipId) ? "Everything for this person is done." : "No items for this person."}
               </p>
-            )}
+            ) : !adding && (logistics.length === 0 ? (
+              <EmptyState size="sm" icon={ClipboardList} title="Start your to-do list"
+                body="Keep track of the paperwork, calls and errands that come with caregiving — HIPAA forms, power of attorney, insurance reviews and more."
+                actionLabel="Add your first item" onAction={() => setAdding(true)} />
+            ) : (
+              <TodoDone size="sm" count={logistics.length} onAdd={() => setAdding(true)} />
+            )))}
 
             {/* Add item */}
             {adding ? (
@@ -4427,7 +4434,7 @@ function ListTab({ logistics, onUpdateLogistic, onAddLogistic, doctors, onAddDoc
                   <button onClick={() => { setAdding(false); setNewItem(""); setNewItemRecipId(null); setAddTried(false); }} style={{ flex: 1, background: C.bg, color: C.muted, border: "none", borderRadius: 10, padding: "9px", fontWeight: 500, fontFamily: sans, cursor: "pointer", fontSize: 13 }}>Cancel</button>
                 </div>
               </div>
-            ) : (
+            ) : (filterRecipId || incomplete.length > 0) && (
               <button onClick={() => setAdding(true)} style={{ marginTop: 8, width: "100%", border: `1.5px solid ${C.rose}`, borderRadius: 18, padding: 14, background: "none", color: C.rose, fontSize: 13, fontFamily: sans, fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
                 <Plus size={15} /> Add item
               </button>
@@ -4479,148 +4486,93 @@ function ListTab({ logistics, onUpdateLogistic, onAddLogistic, doctors, onAddDoc
           </>
         )}
 
-        {/* ── DOCTORS ─────────────────────────────────────────────────────────── */}
-        {sub === "doctors" && (
-          <>
-            <RecipFilterBar recipients={recipients} filterId={filterRecipId} setFilterId={setFilterRecipId} />
+      </div>
+    </div>
+  );
+}
 
-            {/* Empty state */}
-            {filteredDoctors.length === 0 && (
-              <div style={{ textAlign: "center", padding: "32px 0 16px" }}>
-                <p style={{ fontSize: 32, marginBottom: 8 }}>🩺</p>
-                <p style={{ fontSize: 14, color: C.mutedLight, fontFamily: sans, marginBottom: 4 }}>
-                  {filterRecipId ? "No doctors for this person." : "No doctors added yet."}
-                </p>
-                <p style={{ fontSize: 12, color: C.mutedLight, fontFamily: sans }}>Add a doctor to keep their info handy.</p>
-              </div>
-            )}
+// ─── DOCUMENTS (shown on the Resources tab) ───────────────────────────────────
+function MobileDocumentsPanel({ recipients = [], user }) {
+  // ── Documents state ─────────────────────────────────────────────────────────
+  const [docs, setDocs] = useState([]);
+  const [docsLoading, setDocsLoading] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [deletingDoc, setDeletingDoc] = useState(null);
+  const [docError, setDocError] = useState("");
+  const [uploadRecipId, setUploadRecipId] = useState(null);
+  const fileInputRef = useRef(null);
 
-            {/* Doctor cards */}
-            {filteredDoctors.map(d => {
-              const isRemoving = removingDr?.id === d.id;
-              const isCollapsing = isRemoving && removingDr.phase === "collapse";
-              const col = rColor(d.recipientId);
-              const recip = d.recipientId ? recipients.find(r => r.id === d.recipientId) : null;
+  const [filterRecipId, setFilterRecipId] = useState(null);
+  const filteredDocs = filterRecipId ? docs.filter(d => String(d.recipientId) === String(filterRecipId)) : docs;
 
-              if (isRemoving) {
-                return (
-                  <div key={d.id} style={{
-                    overflow: "hidden",
-                    maxHeight: isCollapsing ? 0 : 72,
-                    opacity: isCollapsing ? 0 : 1,
-                    marginBottom: isCollapsing ? 0 : 10,
-                    transition: "max-height 0.38s ease, opacity 0.38s ease, margin-bottom 0.38s ease",
-                  }}>
-                    <div style={{ background: "#f5f0ec", borderRadius: 18, padding: "16px 20px", display: "flex", alignItems: "center", gap: 10, minHeight: 56 }}>
-                      <span style={{ fontSize: 16 }}>🗑</span>
-                      <p style={{ fontSize: 13, color: C.mutedLight, fontFamily: sans, fontStyle: "italic" }}>Doctor removed</p>
-                    </div>
-                  </div>
-                );
-              }
+  useEffect(() => { if (user) loadDocs(); }, [user]); // eslint-disable-line react-hooks/exhaustive-deps
 
-              return (
-                <div key={d.id} style={{ background: C.card, borderRadius: 18, padding: 16, marginBottom: 10, boxShadow: CARD_SHADOW_SM, borderLeft: `3px solid ${col}` }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 2 }}>
-                        <p style={{ fontSize: 15, fontWeight: 600, color: C.text, fontFamily: serif }}>{d.name}</p>
-                        {recip && <MiniAvatar r={recip} size={20} />}
-                      </div>
-                      {d.specialty && <p style={{ fontSize: 12, color: col, fontFamily: sans, marginTop: 2 }}>{d.specialty}</p>}
-                      {d.practiceName && <p style={{ fontSize: 11, color: C.mutedLight, fontFamily: sans, marginTop: 1 }}>{d.practiceName}</p>}
-                      {d.phone && <a href={`tel:${d.phone}`} style={{ fontSize: 12, color: C.primary, marginTop: 4, fontFamily: sans, display: "block", textDecoration: "none", fontWeight: 500 }}>{d.phone}</a>}
-                      {d.address && <p style={{ fontSize: 11, color: C.mutedLight, fontFamily: sans }}>{d.address}</p>}
-                      {d.notes && <p style={{ fontSize: 11, color: C.muted, fontFamily: sans, marginTop: 3, fontStyle: "italic" }}>{d.notes}</p>}
-                    </div>
-                    <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
-                      <button onClick={() => openEditDr(d)} style={{ width: 32, height: 32, background: C.bgWarm, border: "none", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
-                        <Pencil size={13} color={C.muted} />
-                      </button>
-                      <button onClick={() => handleDeleteDr(d.id)} style={{ width: 32, height: 32, background: C.bgWarm, border: "none", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
-                        <Trash2 size={13} color={C.muted} />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
+  async function loadDocs() {
+    setDocsLoading(true);
+    setDocError("");
+    try {
+      const folder = storageRef(storage, `users/${user.uid}/documents`);
+      const result = await listAll(folder);
+      const items  = await Promise.all(
+        result.items.map(async itemRef => {
+          const [meta, url] = await Promise.all([getMetadata(itemRef), getDownloadURL(itemRef)]);
+          return {
+            fullPath:    itemRef.fullPath,
+            ref:         itemRef,
+            name:        meta.customMetadata?.originalName ?? itemRef.name,
+            size:        meta.size,
+            uploadedAt:  meta.timeCreated,
+            contentType: meta.contentType,
+            recipientId: meta.customMetadata?.recipientId ? meta.customMetadata.recipientId : null,
+            url,
+          };
+        })
+      );
+      items.sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt));
+      setDocs(items);
+    } catch {
+      setDocError("Could not load documents. Check Firebase Storage rules.");
+    }
+    setDocsLoading(false);
+  }
 
-            <button onClick={openAddDr} style={{ width: "100%", border: `1.5px solid ${C.rose}`, borderRadius: 18, padding: 14, background: "none", color: C.rose, fontSize: 13, fontFamily: sans, fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
-              <Plus size={15} /> Add a doctor
-            </button>
+  async function handleUpload(e) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !user) return;
+    setUploading(true);
+    setDocError("");
+    try {
+      const path = `users/${user.uid}/documents/${Date.now()}_${file.name}`;
+      const fRef = storageRef(storage, path);
+      const customMeta = { originalName: file.name };
+      if (uploadRecipId) customMeta.recipientId = String(uploadRecipId);
+      await uploadBytes(fRef, file, { customMetadata: customMeta });
+      await loadDocs();
+    } catch {
+      setDocError("Upload failed — please try again.");
+    }
+    setUploading(false);
+  }
 
-            {/* Doctor add/edit sheet */}
-            {doctorModal && (
-              <div style={{ position: "fixed", inset: 0, zIndex: 300, display: "flex", flexDirection: "column", justifyContent: "flex-end" }}>
-                <div style={{ position: "absolute", inset: 0, background: "rgba(38,32,26,0.45)" }} onClick={closeDrModal} />
-                <div style={{ position: "relative", background: C.card, borderRadius: "22px 22px 0 0", padding: "24px 20px 0", zIndex: 1, maxHeight: "90vh", overflowY: "auto" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
-                    <p style={{ fontSize: 17, fontWeight: 700, color: C.text, fontFamily: serif }}>{doctorModal === "add" ? "Add a doctor" : "Edit doctor"}</p>
-                    <button onClick={closeDrModal} style={{ background: "none", border: "none", cursor: "pointer", padding: 4 }}><X size={18} color={C.muted} /></button>
-                  </div>
+  async function handleDeleteDoc(d) {
+    try {
+      await deleteObject(d.ref);
+      setDocs(prev => prev.filter(x => x.fullPath !== d.fullPath));
+      setDeletingDoc(null);
+    } catch {
+      setDocError("Could not delete document.");
+    }
+  }
 
-                  {[
-                    { key: "name",         label: "Name *",        placeholder: "Dr. Sarah Chen" },
-                    { key: "specialty",    label: "Specialty",     placeholder: "Cardiologist" },
-                    { key: "practiceName", label: "Practice name", placeholder: "Riverside Medical Group" },
-                    { key: "phone",        label: "Phone",         placeholder: "(555) 000-0000" },
-                    { key: "address",      label: "Address",       placeholder: "123 Main St, Atlanta, GA" },
-                    { key: "notes",        label: "Notes",         placeholder: "Any additional info…" },
-                  ].map(({ key, label, placeholder }) => (
-                    <div key={key} style={{ marginBottom: 14 }}>
-                      <p style={{ fontSize: 11, fontWeight: 700, color: C.mutedLight, letterSpacing: 0.8, textTransform: "uppercase", fontFamily: sans, marginBottom: 6 }}>{label}</p>
-                      <input
-                        value={doctorBuf[key]}
-                        onChange={e => setDoctorBuf(b => ({ ...b, [key]: e.target.value }))}
-                        placeholder={placeholder}
-                        type={key === "phone" ? "tel" : "text"}
-                        style={{ width: "100%", background: "#f7f5f2", border: `1px solid ${drErrors[key] ? ERROR_RED : C.border}`, borderRadius: 12, padding: "11px 14px", fontSize: 14, fontFamily: sans, color: C.text, outline: "none", boxSizing: "border-box" }}
-                      />
-                      <FieldError msg={drErrors[key]} />
-                    </div>
-                  ))}
+  function handleDownload(d) {
+    const a = document.createElement("a");
+    a.href = d.url; a.download = d.name; a.target = "_blank"; a.rel = "noopener noreferrer";
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  }
 
-                  {recipients.length > 0 && (
-                    <div style={{ marginBottom: 20 }}>
-                      <p style={{ fontSize: 11, fontWeight: 700, color: C.mutedLight, letterSpacing: 0.8, textTransform: "uppercase", fontFamily: sans, marginBottom: 8 }}>For</p>
-                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                        <button onClick={() => setDoctorBuf(b => ({ ...b, recipientId: "" }))} style={{ padding: "6px 14px", borderRadius: 20, border: `1.5px solid ${!doctorBuf.recipientId ? C.rose : C.border}`, background: !doctorBuf.recipientId ? C.roseLight : "white", color: !doctorBuf.recipientId ? C.roseDark : C.muted, fontFamily: sans, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>Anyone</button>
-                        {recipients.map(r => {
-                          const active = doctorBuf.recipientId === r.id;
-                          const col = rColor(r.id);
-                          return (
-                            <button key={r.id} onClick={() => setDoctorBuf(b => ({ ...b, recipientId: r.id }))} style={{ padding: "6px 14px", borderRadius: 20, border: `1.5px solid ${active ? col : C.border}`, background: active ? col + "18" : "white", color: active ? col : C.muted, fontFamily: sans, fontSize: 13, fontWeight: 600, cursor: "pointer" }}>
-                              {r.nickname || r.name.split(" ")[0]}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  <SheetFooter>
-                    <button onClick={closeDrModal} style={{ flex: 1, background: C.bg, color: C.muted, border: `1px solid ${C.border}`, borderRadius: 14, padding: "12px 0", fontWeight: 600, fontFamily: sans, fontSize: 14, cursor: "pointer" }}>Cancel</button>
-                    <button onClick={saveDrModal} style={{ flex: 2, background: C.roseDark, color: "#fff", border: "none", borderRadius: 14, padding: "12px 0", fontWeight: 700, fontFamily: sans, fontSize: 14, cursor: "pointer" }}>
-                      {doctorModal === "add" ? "Add doctor" : "Save changes"}
-                    </button>
-                  </SheetFooter>
-                </div>
-              </div>
-            )}
-          </>
-        )}
-
-        {/* ── DOCUMENTS ───────────────────────────────────────────────────────── */}
-        {sub === "documents" && (
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "48px 0 32px", gap: 12 }}>
-            <p style={{ fontSize: 36 }}>📂</p>
-            <p style={{ fontSize: 18, fontWeight: 700, color: C.text, fontFamily: serif }}>Coming soon!</p>
-            <p style={{ fontSize: 13, color: C.mutedLight, fontFamily: sans, textAlign: "center", maxWidth: 260 }}>Document storage is on its way. You'll be able to upload and organize records, insurance cards, and legal docs here.</p>
-          </div>
-        )}
-        {false && (
-          <>
+  return (
+    <div>
             <input ref={fileInputRef} type="file" accept=".png,.jpg,.jpeg,.pdf" style={{ display: "none" }} onChange={handleUpload} />
 
             {/* Header */}
@@ -4660,13 +4612,13 @@ function ListTab({ logistics, onUpdateLogistic, onAddLogistic, doctors, onAddDoc
             {!docsLoading && (
               <>
                 {filteredDocs.length === 0 && !docError && (
-                  <div style={{ textAlign: "center", padding: "40px 0", color: C.mutedLight }}>
-                    <FileText size={32} style={{ marginBottom: 12, opacity: 0.3 }} />
-                    <p style={{ fontSize: 14, fontWeight: 600, fontFamily: sans, marginBottom: 4 }}>
-                      {filterRecipId ? "No documents for this person" : "No documents yet"}
-                    </p>
-                    <p style={{ fontSize: 12, fontFamily: sans }}>Upload a PDF, PNG, or JPG above.</p>
-                  </div>
+                  filterRecipId ? (
+                    <p style={{ textAlign: "center", color: C.mutedLight, fontSize: 13, fontFamily: sans, padding: "24px 0" }}>No documents for this person.</p>
+                  ) : (
+                    <EmptyState size="sm" icon={FileText} title="Keep important papers in one place"
+                      body="Upload wills, directives, insurance cards and medical records so you can find them fast. PDF, PNG or JPG."
+                      actionLabel="Upload a document" actionIcon={Upload} onAction={() => fileInputRef.current?.click()} />
+                  )
                 )}
                 {filteredDocs.map(d => {
                   const meta  = fileTypeMeta(d.name, d.contentType);
@@ -4714,9 +4666,6 @@ function ListTab({ logistics, onUpdateLogistic, onAddLogistic, doctors, onAddDoc
                 )}
               </>
             )}
-          </>
-        )}{/* end hidden documents block */}
-      </div>
     </div>
   );
 }
@@ -5020,8 +4969,9 @@ function MobileFaqItem({ q, a }) {
   );
 }
 
-function ResourcesTab({ resources, onAdd, onUpdate, onDelete, recipients }) {
+function ResourcesTab({ resources, onAdd, onUpdate, onDelete, recipients, user }) {
   const [showAdd, setShowAdd]       = useState(false);
+  const [resTab, setResTab]         = useState('links'); // 'links' | 'documents'
   const [editItem, setEditItem]     = useState(null);
   const [shareItem, setShareItem]   = useState(null);
   const [search, setSearch]         = useState('');
@@ -5065,8 +5015,26 @@ function ResourcesTab({ resources, onAdd, onUpdate, onDelete, recipients }) {
       )}
 
       <h2 style={{ fontSize: 24, fontWeight: 600, fontFamily: serif, color: C.text, marginBottom: 4 }}>Resources</h2>
-      <p style={{ fontSize: 13, color: C.muted, fontFamily: sans, marginBottom: 18 }}>Guides and helpful links</p>
+      <p style={{ fontSize: 13, color: C.muted, fontFamily: sans, marginBottom: 14 }}>Guides, helpful links and important documents</p>
 
+      {/* Links / Documents */}
+      <div style={{ display: "flex", background: C.bg, borderRadius: 12, padding: 3, marginBottom: 18 }}>
+        {[["links", "Links"], ["documents", "Documents"]].map(([id, label]) => (
+          <button key={id} onClick={() => setResTab(id)}
+            style={{ flex: 1, padding: "9px 0", borderRadius: 10, border: "none", background: resTab === id ? C.card : "transparent", boxShadow: resTab === id ? CARD_SHADOW_SM : "none", color: resTab === id ? C.text : C.muted, fontSize: 13, fontWeight: resTab === id ? 700 : 500, fontFamily: sans, cursor: "pointer" }}>
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {/* Documents library is built (MobileDocumentsPanel) but not launched yet */}
+      {resTab === "documents" && (
+        <div style={{ background: C.card, borderRadius: 18, boxShadow: CARD_SHADOW_SM }}>
+          <EmptyState size="sm" icon={FileText} title="Coming soon!" body="Document storage is on its way. You'll be able to upload and organize records, insurance cards and legal documents here." />
+        </div>
+      )}
+
+      {resTab === "links" && (<>
       {/* Saved links */}
       <p style={{ fontSize: 10, fontWeight: 700, color: C.mutedLight, letterSpacing: 1.2, textTransform: "uppercase", fontFamily: sans, marginBottom: 10 }}>Your Links</p>
 
@@ -5079,17 +5047,16 @@ function ResourcesTab({ resources, onAdd, onUpdate, onDelete, recipients }) {
 
       {/* Resource cards */}
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        {filtered.length === 0 && (
-          <div style={{ textAlign: "center", padding: "44px 20px" }}>
-            <BookMarked size={32} color={C.border} style={{ marginBottom: 12 }} />
-            <p style={{ fontSize: 15, fontWeight: 600, color: C.text, fontFamily: serif, marginBottom: 6 }}>
-              {resources.length === 0 ? 'No links saved yet' : 'No results found'}
-            </p>
-            <p style={{ fontSize: 13, color: C.muted, fontFamily: sans }}>
-              {resources.length === 0 ? 'Tap + below to add your first resource link.' : 'Try a different search term.'}
-            </p>
+        {filtered.length === 0 && (resources.length === 0 ? (
+          <EmptyState icon={BookMarked} title="Build your resource library"
+            body="Save the websites, articles and support services you rely on — Medicare tools, local programs, caregiver groups — so they're easy to find and share."
+            actionLabel="Add your first link" onAction={() => setShowAdd(true)} />
+        ) : (
+          <div style={{ textAlign: "center", padding: "36px 20px" }}>
+            <p style={{ fontSize: 15, fontWeight: 600, color: C.text, fontFamily: serif, marginBottom: 6 }}>No results found</p>
+            <p style={{ fontSize: 13, color: C.muted, fontFamily: sans }}>Try a different search term.</p>
           </div>
-        )}
+        ))}
 
         {filtered.map(res => {
           const catStyle = res.category ? (RESOURCE_CAT_COLORS[res.category] || RESOURCE_CAT_COLORS.Other) : null;
@@ -5183,11 +5150,13 @@ function ResourcesTab({ resources, onAdd, onUpdate, onDelete, recipients }) {
         </div>
       </div>
 
+      </>)}
+
       {/* FAB */}
-      <button onClick={() => setShowAdd(true)}
+      {resTab === "links" && <button onClick={() => setShowAdd(true)}
         style={{ position: "fixed", bottom: 90, right: 20, width: 52, height: 52, borderRadius: "50%", background: `linear-gradient(135deg, ${C.rose}, #7a3a3a)`, border: "none", boxShadow: "0 4px 16px rgba(200,92,85,0.4)", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", zIndex: 50 }}>
         <Plus size={22} color="#fff" />
-      </button>
+      </button>}
     </div>
   );
 }
@@ -5293,7 +5262,10 @@ function InsuranceTab({ recipients }) {
         );
       })}
       {allPlans.length === 0 && (
-        <p style={{ fontSize: 13, color: C.mutedLight, textAlign: "center", padding: "20px 0", fontFamily: sans }}>No insurance plans added yet. Go to a care recipient's profile to add plans.</p>
+        <EmptyState icon={Shield} title="No insurance plans yet"
+          body={recipients.length
+            ? "Add plans from a care recipient's profile and Aiden will explain what's covered, in plain language."
+            : 'Add a care recipient first, then add their insurance plans to see coverage explained in plain language.'} />
       )}
     </div>
   );
@@ -5491,6 +5463,12 @@ function CareTab({ recipients, onSelect, onAdd, onDelete }) {
         </button>
       </div>
 
+      {recipients.length === 0 && (
+        <EmptyState art="people" title="Who are you caring for?"
+          body="Add the people in your care — a parent, sibling, partner, or anyone you support. Aiden will help you track their appointments, medications, doctors, and more."
+          actionLabel="Add your first care recipient" onAction={() => setShowAdd(true)}
+          features={['Track appointments', 'Manage medications', 'Organize doctors', 'Store insurance info']} />
+      )}
       {recipients.map(r => (
         <div key={r.id} style={{ position:"relative", marginBottom:10 }}>
           <button onClick={() => onSelect(r)} style={{ width:"100%", background:C.card, border:"none", borderRadius:22, padding:"14px 16px", textAlign:"left", cursor:"pointer", boxShadow:CARD_SHADOW, display:"flex", alignItems:"center", gap:14 }}>
@@ -5518,9 +5496,9 @@ function CareTab({ recipients, onSelect, onAdd, onDelete }) {
         </div>
       ))}
 
-      <button onClick={() => setShowAdd(true)} style={{ width:"100%", border:`1.5px dashed ${C.border}`, borderRadius:22, padding:"12px 18px", background:"none", color:C.mutedLight, fontSize:13, fontFamily:sans, cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center", gap:8, marginBottom:8 }}>
+      {recipients.length > 0 && <button onClick={() => setShowAdd(true)} style={{ width:"100%", border:`1.5px dashed ${C.border}`, borderRadius:22, padding:"12px 18px", background:"none", color:C.mutedLight, fontSize:13, fontFamily:sans, cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center", gap:8, marginBottom:8 }}>
         <Plus size={16}/> Add a care recipient
-      </button>
+      </button>}
 
       {/* Add recipient sheet */}
       {showAdd && (
@@ -6299,15 +6277,15 @@ export default function AidenApp() {
 
     // Care tab — recipients list, profiles, and resources (insurance etc.)
     if (tab === "care" || showRecipients) {
-      if (selRecipient) return <RecipientProfile r={selRecipient} onBack={() => { setSelRecipient(null); }} onUpdate={updateRecipient} onDelete={deleteRecipient} doctors={doctors} onAddDoctor={addDoctor} onUpdateDoctor={updateDoctor} onDeleteDoctor={deleteDoctor} appointments={appointments} medSchedules={medSchedules} onSaveMedSchedule={saveMedSchedule} onDeleteMedSchedule={deleteMedSchedule} onLogMedication={logMedication} careChanges={careChanges} onAddCareChange={addCareChange} onDeleteCareChange={deleteCareChange} medications={medications} onAddMed={addMedication} onUpdateMed={updateMedication} onDeleteMed={deleteMedication} resources={resources} onAddResource={addResource} onUpdateResource={updateResource} onDeleteResource={deleteResource} />;
+      if (selRecipient) return <RecipientProfile r={selRecipient} recipients={recipients} onBack={() => { setSelRecipient(null); }} onUpdate={updateRecipient} onDelete={deleteRecipient} doctors={doctors} onAddDoctor={addDoctor} onUpdateDoctor={updateDoctor} onDeleteDoctor={deleteDoctor} appointments={appointments} medSchedules={medSchedules} onSaveMedSchedule={saveMedSchedule} onDeleteMedSchedule={deleteMedSchedule} onLogMedication={logMedication} careChanges={careChanges} onAddCareChange={addCareChange} onDeleteCareChange={deleteCareChange} medications={medications} onAddMed={addMedication} onUpdateMed={updateMedication} onDeleteMed={deleteMedication} resources={resources} onAddResource={addResource} onUpdateResource={updateResource} onDeleteResource={deleteResource} />;
       return <CareTab recipients={recipients} onSelect={r => setSelRecipient(r)} onAdd={addRecipient} onDelete={deleteRecipient} />;
     }
 
     if (showTodayMeds) return <TodayMedsView medications={medications} recipients={recipients} medLog={medLog} onToggle={toggleMedLog} onBack={() => setShowTodayMeds(false)} />;
     if (tab === "home") return <HomeTab recipients={recipients} appointments={appointments} logistics={logistics} medications={medications} medLog={medLog} onGoToMeds={() => setShowTodayMeds(true)} onSelect={r => { setSelRecipient(r); setTab("care"); }} onGoToList={() => setTab("todo")} onShowAddEvent={() => setShowAddEvent(true)} notificationRole={notificationRole} reminderMethods={reminderMethods} onOpenSettings={() => setShowProfile(true)} onUpdateAppt={updateAppointment} onDeleteAppt={deleteAppointment} />;
     if (tab === "calendar")  return <CalendarTab appointments={appointments} recipients={recipients} onShowAddEvent={(date) => { setAddEventDefaultDate(date || null); setShowAddEvent(true); }} onUpdateAppt={updateAppointment} onDeleteAppt={deleteAppointment} />;
-    if (tab === "todo")      return <ListTab logistics={logistics} onUpdateLogistic={updateLogisticItem} onAddLogistic={addLogisticItem} doctors={doctors} onAddDoctor={addDoctor} onUpdateDoctor={updateDoctor} onDeleteDoctor={deleteDoctor} recipients={recipients} user={user} />;
-    if (tab === "resources") return <ResourcesTab resources={resources} onAdd={addResource} onUpdate={updateResource} onDelete={deleteResource} recipients={recipients} />;
+    if (tab === "todo")      return <ListTab logistics={logistics} onUpdateLogistic={updateLogisticItem} onAddLogistic={addLogisticItem} recipients={recipients} user={user} />;
+    if (tab === "resources") return <ResourcesTab resources={resources} onAdd={addResource} onUpdate={updateResource} onDelete={deleteResource} recipients={recipients} user={user} />;
     if (tab === "chat")      return <ChatTab messages={chatMessages} setMessages={setChatMessages} />;
   }
 
