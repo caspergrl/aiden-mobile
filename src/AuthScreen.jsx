@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail } from 'firebase/auth';
+import { signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, sendEmailVerification } from 'firebase/auth';
 import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { C, serif, sans } from '@shared/theme';
+import { sendBrandedVerification } from './sendVerification';
 import { useFieldErrors, FieldError, ERROR_RED, requiredError, emailError, firstError } from './validation';
 
 // Which field each auth error belongs under
@@ -60,6 +61,12 @@ export default function AuthScreen() {
           createUserWithEmailAndPassword(auth, email.trim(), password),
           timeout,
         ]);
+        // Same verification email the web app sends (the link opens aidencare.co)
+        try {
+          await sendBrandedVerification(u);
+        } catch (verr) {
+          console.error('Verification email failed:', verr?.code, verr?.message);
+        }
         await setDoc(doc(db, 'users', u.uid), {
           uid: u.uid, email: u.email, name: '',
           role: 'user', status: 'active', createdAt: serverTimestamp(),
