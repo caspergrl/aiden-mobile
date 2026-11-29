@@ -2,6 +2,8 @@ import { useState, useRef, useEffect } from "react";
 import { C, serif, sans, FONTS_URL, GRAD, CARD_SHADOW, CARD_SHADOW_SM } from '@shared/theme';
 import { saveTokens, loadTokens, clearTokens } from './secureTokens';
 import AuthScreen from './AuthScreen';
+import { SAMPLE_RECIPIENT, SAMPLE_TODO, SAMPLE_BADGE_STYLE } from '@shared/sampleData';
+import { fetchEpicPatientProfile, epicInitials } from '@shared/epicProfile';
 import { auth, db, storage } from './firebase';
 import { onAuthStateChanged, signOut, updateProfile, sendPasswordResetEmail } from 'firebase/auth';
 import { collection, doc, getDocs, getDoc, addDoc, updateDoc, deleteDoc, setDoc, writeBatch, query, where, serverTimestamp } from 'firebase/firestore';
@@ -23,24 +25,8 @@ import {
 
 // ─── DATA ──────────────────────────────────────────────────────────────────────
 
-// Demo seed data removed — new users start with a blank workspace.
-// No PHI is pre-populated; users add their own care recipients and data.
-const INITIAL_RECIPIENTS = [];
-
-const INITIAL_APPOINTMENTS = [];
-
-const INITIAL_DOCTORS = [];
-
-const INITIAL_LOGISTICS = [
-  { id: 1, title: "Will (ensure it's notarized)", completed: true, note: "Notarized March 2025", partnerLink: "trust-will" },
-  { id: 2, title: "Advanced Directive / Living Will", completed: true, note: "On file at City Medical Center", partnerLink: null },
-  { id: 3, title: "HIPAA Authorization Forms", completed: false, note: "", partnerLink: null },
-  { id: 4, title: "Durable Power of Attorney", completed: false, note: "", partnerLink: "trust-will" },
-  { id: 5, title: "Access to Financial Accounts", completed: false, note: "Need to be added to bank accounts", partnerLink: null },
-  { id: 6, title: "Healthcare Proxy Designation", completed: false, note: "", partnerLink: null },
-  { id: 7, title: "Long-term Care Insurance Review", completed: false, note: "", partnerLink: null },
-  { id: 8, title: "Social Security Beneficiary Update", completed: false, note: "", partnerLink: null },
-];
+// New accounts start empty. Business-tier accounts get one sample recipient and
+// one sample to-do instead — see @shared/sampleData and seedBusinessSamples().
 
 const FACILITY_TYPES = [
   { value: 'assisted_living',  label: 'Assisted living' },
@@ -764,7 +750,15 @@ function AccountPage({ user, notifPrefs, onSaveNotifPrefs, onClose, onSignOut, o
       existing.forEach(d => batch.delete(d.ref));
       apts.forEach(a => batch.set(doc(colRef), a));
       await batch.commit();
-      const meta = { connectedAt: connStatus.epicAccounts?.[key]?.connectedAt || Date.now(), lastSync: Date.now(), patientId: patientId || '', eventCount: apts.length };
+      const prev = connStatus.epicAccounts?.[key] || {};
+      // Refresh the patient's name/photo on each sync (also backfills older connections)
+      const profile = await fetchEpicPatientProfile(EPIC_FHIR_R4, accessToken, patientId || '');
+      const meta = {
+        ...prev,
+        connectedAt: prev.connectedAt || Date.now(), lastSync: Date.now(), patientId: patientId || '', eventCount: apts.length,
+        patientName:  profile.patientName  || prev.patientName  || '',
+        patientPhoto: profile.patientPhoto || prev.patientPhoto || '',
+      };
       await setDoc(doc(db, 'users', user.uid, 'connections', 'status'), { epicAccounts: { [key]: meta } }, { merge: true });
       setConnStatus(p => ({ ...p, epicAccounts: { ...(p.epicAccounts || {}), [key]: meta } }));
       onEpicSynced?.(apts);
@@ -1166,15 +1160,23 @@ function AccountPage({ user, notifPrefs, onSaveNotifPrefs, onClose, onSignOut, o
               <p style={{ fontSize:12, color:C.muted, fontFamily:sans, lineHeight:1.6, marginBottom:12 }}>
                 Pull upcoming appointments from your Epic MyChart accounts into Aiden. Nothing is written back.
               </p>
-              {epicAccounts.map(({ key, patientId, lastSync, eventCount }) => (
+              {epicAccounts.map(({ key, patientId, lastSync, eventCount, patientName, patientPhoto }) => (
                 <div key={key} style={{ background:C.bg, borderRadius:10, padding:'10px 12px', marginBottom:8 }}>
-                  <div style={{ marginBottom:6 }}>
-                    <p style={{ fontSize:13, fontWeight:600, color:C.text, fontFamily:sans, margin:0 }}>Epic MyChart</p>
+                  <div style={{ marginBottom:6, display:'flex', alignItems:'center', gap:10 }}>
+                    {patientPhoto
+                      ? <img src={patientPhoto} alt="" style={{ width:32, height:32, borderRadius:'50%', objectFit:'cover', flexShrink:0 }}/>
+                      : <div aria-hidden="true" style={{ width:32, height:32, borderRadius:'50%', background:'#e3edf6', color:'#2a6496', display:'flex', alignItems:'center', justifyContent:'center', fontSize:12, fontWeight:800, fontFamily:sans, flexShrink:0 }}>
+                          {patientName ? epicInitials(patientName) : <Activity size={14}/>}
+                        </div>}
+                    <div style={{ minWidth:0 }}>
+                    <p style={{ fontSize:13, fontWeight:600, color:C.text, fontFamily:sans, margin:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{patientName || 'Epic MyChart'}</p>
+                    {patientName && <p style={{ fontSize:11, color:C.muted, fontFamily:sans, margin:0, marginTop:1 }}>Epic MyChart</p>}
                     <p style={{ fontSize:11, color:C.mutedLight, fontFamily:sans, margin:0, marginTop:2 }}>
                       {lastSync
                         ? `Synced ${new Date(lastSync).toLocaleDateString([], { month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' })}${eventCount != null ? ` · ${eventCount} appointments` : ''}`
                         : 'Connected — tap Sync to import'}
                     </p>
+                    </div>
                   </div>
                   <div style={{ display:'flex', gap:8 }}>
                     <button onClick={() => handleSyncEpic(key, patientId)} disabled={!!epicSyncing[key]}
@@ -2056,6 +2058,7 @@ function RecipientsPage({ recipients, onSelect, onBack, onAdd, onDelete }) {
                 <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 3 }}>
                   <span style={{ fontSize: 16, fontWeight: 600, color: C.text, fontFamily: serif }}>{r.name}</span>
                   {r.relationship && <span style={{ fontSize: 10, color: C.muted, background: C.bg, borderRadius: 10, padding: "2px 8px", fontWeight: 600, fontFamily: sans }}>{r.relationship}</span>}
+                  {r.isSample && <span style={{ ...SAMPLE_BADGE_STYLE, fontFamily: sans }}>Sample</span>}
                 </div>
                 <p style={{ fontSize: 12, color: C.muted, marginBottom: 8, fontFamily: sans }}>
                   {(() => { const a = calcAge(r.birthdate) ?? r.age; return a ? `Age ${a}` : ""; })()}{(() => { const a = calcAge(r.birthdate) ?? r.age; return a && r.conditions?.length ? " · " : ""; })()}{r.conditions?.[0] ?? ""}{r.conditions?.length > 1 ? ` +${r.conditions.length - 1}` : ""}
@@ -2657,6 +2660,7 @@ Respond with ONLY a valid JSON array. No markdown fences, no other text.`;
             <div style={{ flex: 1 }}>
               <p style={{ fontSize: 10, color: col, fontWeight: 700, letterSpacing: 1, textTransform: "uppercase", fontFamily: sans, marginBottom: 4 }}>{data.relationship}</p>
               <h2 style={{ fontSize: 22, fontWeight: 600, fontFamily: serif, color: C.text, letterSpacing: -0.3, marginBottom: 3 }}>{data.name}</h2>
+              {data.isSample && <span style={{ ...SAMPLE_BADGE_STYLE, fontFamily: sans, display: "inline-block", marginBottom: 4 }}>Sample data</span>}
               <p style={{ fontSize: 12, color: C.muted, fontFamily: sans, marginBottom: 3 }}>{(() => { const a = calcAge(data.birthdate) ?? data.age; return a ? `Age ${a}` : ''; })()}{(calcAge(data.birthdate) ?? data.age) && data.email ? ' · ' : ''}{data.email}</p>
               {data.address && (
                 <p style={{ fontSize: 11, color: C.muted, fontFamily: sans, marginBottom: 3, display: "flex", alignItems: "flex-start", gap: 4 }}>
@@ -4310,7 +4314,7 @@ function ListTab({ logistics, onUpdateLogistic, onAddLogistic, doctors, onAddDoc
                     </div>
                   ) : (
                     <div style={{ flex: 1 }}>
-                      <p style={{ fontSize: 13, fontWeight: 500, color: C.text, fontFamily: sans }}>{item.title}</p>
+                      <p style={{ fontSize: 13, fontWeight: 500, color: C.text, fontFamily: sans, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>{item.title}{item.isSample && <span style={SAMPLE_BADGE_STYLE}>Sample</span>}</p>
                       {item.note && <p style={{ fontSize: 11, color: C.muted, marginTop: 3, fontFamily: sans }}>{item.note}</p>}
                     </div>
                   )}
@@ -4384,7 +4388,7 @@ function ListTab({ logistics, onUpdateLogistic, onAddLogistic, doctors, onAddDoc
                                 <CheckSquare size={18} color={C.sage} />
                               </button>
                               <div style={{ flex: 1 }}>
-                                <p style={{ fontSize: 13, fontWeight: 400, color: C.mutedLight, textDecoration: "line-through", fontFamily: sans }}>{item.title}</p>
+                                <p style={{ fontSize: 13, fontWeight: 400, color: C.mutedLight, fontFamily: sans, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}><span style={{ textDecoration: "line-through" }}>{item.title}</span>{item.isSample && <span style={SAMPLE_BADGE_STYLE}>Sample</span>}</p>
                                 {item.note && <p style={{ fontSize: 11, color: C.mutedLight, fontFamily: sans, marginTop: 2 }}>{item.note}</p>}
                               </div>
                               {recip && <MiniAvatar r={recip} size={20} />}
@@ -5400,6 +5404,7 @@ function CareTab({ recipients, onSelect, onAdd, onDelete }) {
               <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:2 }}>
                 <span style={{ fontSize:15, fontWeight:600, color:C.text, fontFamily:serif }}>{r.name}</span>
                 {r.relationship && <span style={{ fontSize:10, color:C.muted, background:C.bg, borderRadius:10, padding:"2px 8px", fontWeight:600, fontFamily:sans }}>{r.relationship}</span>}
+                {r.isSample && <span style={{ ...SAMPLE_BADGE_STYLE, fontFamily:sans }}>Sample</span>}
               </div>
               <p style={{ fontSize:12, color:C.muted, fontFamily:sans, marginBottom:4 }}>
                 {(() => { const a = calcAge(r.birthdate) ?? r.age; return a ? `Age ${a}` : ""; })()}{(() => { const a = calcAge(r.birthdate) ?? r.age; return a && r.conditions?.length ? " · " : ""; })()}{r.conditions?.[0] ?? ""}{r.conditions?.length > 1 ? ` +${r.conditions.length - 1}` : ""}
@@ -5664,7 +5669,8 @@ export default function AidenApp() {
             expiresAt:    Date.now() + (tokens.expires_in || 3600) * 1000,
             patientId,
           });
-          const accountMeta = { connectedAt: Date.now(), patientId };
+          const profile     = await fetchEpicPatientProfile(EPIC_FHIR_R4, tokens.access_token, patientId);
+          const accountMeta = { connectedAt: Date.now(), patientId, ...profile };
           await setDoc(doc(db, 'users', user.uid, 'connections', 'status'), {
             epicAccounts: { [key]: accountMeta },
           }, { merge: true });
@@ -5759,40 +5765,53 @@ export default function AidenApp() {
   }, [user]);
 
   // ── Firestore helpers ────────────────────────────────────────────────────────
-  async function seedUserData(uid) {
+  // Business accounts with nothing of their own get one sample recipient and/or
+  // one sample to-do (flagged isSample). Existing data is never touched.
+  async function seedBusinessSamples(uid, { needRecipient, needTodo }) {
+    await setDoc(doc(db, 'users', uid), { seeded: true, createdAt: new Date().toISOString() }, { merge: true });
     const batch = writeBatch(db);
-
-    INITIAL_RECIPIENTS.forEach((r) => {
+    let sampleRecipId = null;
+    if (needRecipient) {
       const ref = doc(collection(db, 'users', uid, 'recipients'));
-      const { id: _id, ...data } = r;
-      batch.set(ref, { ...data, _localId: r.id });
-    });
-    INITIAL_APPOINTMENTS.forEach(a => {
-      const ref = doc(collection(db, 'users', uid, 'appointments'));
-      const { id: _id, ...data } = a;
-      batch.set(ref, data);
-    });
-    INITIAL_LOGISTICS.forEach(l => {
+      sampleRecipId = ref.id;
+      batch.set(ref, SAMPLE_RECIPIENT);
+    }
+    if (needTodo) {
       const ref = doc(collection(db, 'users', uid, 'logistics'));
-      const { id: _id, ...data } = l;
-      batch.set(ref, data);
-    });
-    INITIAL_DOCTORS.forEach(d => {
-      const ref = doc(collection(db, 'users', uid, 'doctors'));
-      const { id: _id, ...data } = d;
-      batch.set(ref, data);
-    });
-
-    await setDoc(doc(db, 'users', uid), { seeded: true, createdAt: new Date().toISOString() });
+      batch.set(ref, { ...SAMPLE_TODO, recipientId: sampleRecipId });
+    }
     await batch.commit();
+  }
+
+  // Sample records are removed once the user adds their first real one.
+  function removeSamples(col, items) {
+    if (!user) return;
+    items.forEach(item => {
+      deleteDoc(doc(db, 'users', user.uid, col, String(item.id))).catch(e => console.error(`Error removing sample ${col}:`, e));
+    });
   }
 
   async function loadUserData(uid) {
     setDataLoading(true);
     try {
-      const checkSnap = await getDocs(collection(db, 'users', uid, 'recipients'));
-      if (checkSnap.empty) {
-        await seedUserData(uid);
+      const [checkRecSnap, checkLogSnap, firstUserSnap] = await Promise.all([
+        getDocs(collection(db, 'users', uid, 'recipients')),
+        getDocs(collection(db, 'users', uid, 'logistics')),
+        getDoc(doc(db, 'users', uid)),
+      ]);
+      const firstUserData = firstUserSnap.data() || {};
+      // Sample data is only for Business-tier accounts, and only for whatever
+      // they don't already have. Individual accounts start empty so they see
+      // the real empty states. Either way, mark the account as seeded on first
+      // load so this decision is made only once.
+      if (!firstUserData.seeded) {
+        const needRecipient = checkRecSnap.empty;
+        const needTodo      = checkLogSnap.empty;
+        if (firstUserData.orgId && (needRecipient || needTodo)) {
+          await seedBusinessSamples(uid, { needRecipient, needTodo });
+        } else {
+          await setDoc(doc(db, 'users', uid), { seeded: true, createdAt: firstUserData.createdAt || new Date().toISOString() }, { merge: true });
+        }
       }
 
       const userDocSnap = await getDoc(doc(db, 'users', uid));
@@ -5860,6 +5879,11 @@ export default function AidenApp() {
   }
 
   async function addRecipient(recipData) {
+    const samples = recipients.filter(r => r.isSample);
+    if (samples.length) {
+      setRecipients(prev => prev.filter(r => !r.isSample));
+      removeSamples('recipients', samples);
+    }
     if (user) {
       try {
         const ref = await addDoc(collection(db, 'users', user.uid, 'recipients'), recipData);
@@ -5948,6 +5972,11 @@ export default function AidenApp() {
   }
 
   async function addLogisticItem(item) {
+    const samples = logistics.filter(l => l.isSample);
+    if (samples.length) {
+      setLogistics(prev => prev.filter(l => !l.isSample));
+      removeSamples('logistics', samples);
+    }
     if (user) {
       try {
         const { id: _id, ...data } = item;
