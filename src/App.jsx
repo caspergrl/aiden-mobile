@@ -5,6 +5,7 @@ import AuthScreen from './AuthScreen';
 import { SAMPLE_RECIPIENT, SAMPLE_TODO, SAMPLE_BADGE_STYLE } from './sampleData';
 import { fetchEpicPatientProfile, epicInitials } from './epicProfile';
 import EmptyState from './EmptyState';
+import { getFunctions, httpsCallable } from 'firebase/functions';
 import { CARE_TEAM_ROLES, isSharedWithAll, memberRecipientIds, memberAppliesTo, sharingFields, withoutRecipient, sharingLabel } from './careTeam';
 import { Confetti, TodoDone } from './Celebration';
 import { useFieldErrors, FieldError, errBorder, ERROR_RED, requiredError, phoneError, emailError, urlError, firstError } from './validation';
@@ -591,6 +592,28 @@ function AccountPage({ user, notifPrefs, onSaveNotifPrefs, onClose, onSignOut, o
   const [error, setError]             = useState('');
   const [success, setSuccess]         = useState('');
   const [resetSent, setResetSent]     = useState(false);
+  // Delete account
+  const [delOpen, setDelOpen]         = useState(false);
+  const [delConfirm, setDelConfirm]   = useState('');
+  const [deleting, setDeleting]       = useState(false);
+  const [delError, setDelError]       = useState('');
+  async function handleDeleteAccount() {
+    if (delConfirm.trim().toLowerCase() !== (user?.email || '').toLowerCase() || deleting) return;
+    setDeleting(true); setDelError('');
+    try {
+      // Server deletes everything: profile, care data, files, share links, org membership, sign-in
+      await httpsCallable(getFunctions(), 'deleteAccount', { timeout: 300000 })();
+      await signOut(auth).catch(() => {});
+    } catch (e) {
+      const reason = e?.message || '';
+      setDelError(reason.includes('recent-login-required')
+        ? 'For security, sign out and sign in again, then delete your account within 10 minutes.'
+        : reason.includes('org-owner-with-members')
+          ? 'You own a Business organization that still has other members. Remove them or dissolve it first.'
+          : 'Something went wrong. Please try again.');
+      setDeleting(false);
+    }
+  }
   const [showPrivacy, setShowPrivacy] = useState(false);
   const [showTerms, setShowTerms]     = useState(false);
 
@@ -963,6 +986,35 @@ function AccountPage({ user, notifPrefs, onSaveNotifPrefs, onClose, onSignOut, o
           <button onClick={onSignOut} style={{ width:'100%', background:C.roseLight, color:C.roseDark, border:'none', borderRadius:14, padding:'13px 0', fontSize:14, fontWeight:700, fontFamily:sans, cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', gap:8, marginBottom:20 }}>
             <LogOut size={15}/> Sign out
           </button>
+
+          {/* Delete account */}
+          <div style={{ borderRadius:16, border:`1px solid ${C.coral}30`, background:'#fffaf9', padding:14, marginBottom:20 }}>
+            {!delOpen ? (
+              <button onClick={() => setDelOpen(true)} style={{ width:'100%', display:'flex', alignItems:'center', justifyContent:'center', gap:8, background:'none', border:'none', color:C.coral, fontSize:14, fontWeight:700, fontFamily:sans, cursor:'pointer', padding:'4px 0' }}>
+                <Trash2 size={15}/> Delete account
+              </button>
+            ) : (
+              <>
+                <p style={{ fontSize:14, fontWeight:700, color:C.text, fontFamily:sans, marginBottom:6 }}>Delete account</p>
+                <p style={{ fontSize:13, color:C.muted, fontFamily:sans, lineHeight:1.6, marginBottom:12 }}>
+                  This permanently deletes your account and everything in it — care recipients, appointments, medications, documents and messages. It can't be undone.
+                </p>
+                <p style={{ fontSize:12, fontWeight:600, color:C.muted, fontFamily:sans, marginBottom:6 }}>Type your email to confirm: <strong>{user?.email}</strong></p>
+                <input value={delConfirm} onChange={e => setDelConfirm(e.target.value)} placeholder={user?.email} autoCapitalize="none" type="email"
+                  style={{ width:'100%', background:'#fff', border:`1px solid ${C.border}`, borderRadius:10, padding:'10px 12px', fontSize:14, fontFamily:sans, color:C.text, outline:'none', boxSizing:'border-box', marginBottom:10 }}/>
+                <FieldError msg={delError} style={{ marginBottom:10 }} />
+                <div style={{ display:'flex', gap:8 }}>
+                  <button onClick={handleDeleteAccount} disabled={deleting || delConfirm.trim().toLowerCase() !== (user?.email || '').toLowerCase()}
+                    style={{ flex:1, background: delConfirm.trim().toLowerCase() === (user?.email || '').toLowerCase() ? C.coral : C.border, color:'#fff', border:'none', borderRadius:12, padding:'11px 0', fontSize:13, fontWeight:700, fontFamily:sans, cursor:'pointer' }}>
+                    {deleting ? 'Deleting…' : 'Delete my account'}
+                  </button>
+                  <button onClick={() => { setDelOpen(false); setDelConfirm(''); setDelError(''); }} disabled={deleting}
+                    style={{ flex:1, background:C.bg, color:C.muted, border:'none', borderRadius:12, padding:'11px 0', fontSize:13, fontWeight:600, fontFamily:sans, cursor:'pointer' }}>Cancel</button>
+                </div>
+              </>
+            )}
+          </div>
+
           <div style={{ display:'flex', justifyContent:'center', gap:24 }}>
             <button onClick={() => setShowPrivacy(true)} style={{ background:'none', border:'none', color:C.mutedLight, fontSize:12, fontFamily:sans, cursor:'pointer', padding:0 }}>Privacy Policy</button>
             <button onClick={() => setShowTerms(true)}   style={{ background:'none', border:'none', color:C.mutedLight, fontSize:12, fontFamily:sans, cursor:'pointer', padding:0 }}>Terms of Service</button>
@@ -2646,8 +2698,6 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doct
   }
 
   async function generateGuidance() {
-    const apiKey = import.meta.env.VITE_ANTHROPIC_API_KEY;
-    if (!apiKey) { setGuidanceError('Anthropic API key not configured — add VITE_ANTHROPIC_API_KEY to .env.'); return; }
     setGuidanceLoading(true);
     setGuidanceError('');
     const age = calcAge(data.birthdate) ?? data.age;
@@ -2678,47 +2728,10 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doct
       ? `The care recipient lives in a ${facilityLabel.toLowerCase()}. Tailor guidance accordingly: focus on how the caregiver can advocate effectively within a facility setting — communicating with staff, monitoring care quality, understanding residents' rights, navigating facility policies, and making the most of visits. Avoid recommending things the facility's professional staff already handle (e.g. medication administration, wound care). Do include guidance on staying informed, coordinating with the care team, and supporting emotional wellbeing during visits.`
       : `The care recipient lives at home, likely with family support. Tailor guidance accordingly: focus on practical day-to-day caregiving, home safety, managing medications and appointments, preventing caregiver burnout, and knowing when to seek additional help.`;
 
-    const prompt = `You are Aiden, a compassionate AI assistant for family caregivers. A caregiver has come to you for guidance on caring for their loved one. Based on the profile below, provide warm, empathetic, practical caregiving guidance.
-
-Care recipient profile:
-${profile}
-
-${settingContext}
-
-Return a JSON array of guidance sections. Each section has:
-- "title": a short, warm section heading (e.g. "Managing Diabetes Day-to-Day")
-- "items": an array of 3–5 specific, actionable recommendations
-
-Draw on trusted sources where relevant: CDC, NIH, Medicare.gov, AARP, National Institute on Aging, MedlinePlus, eldercare.acl.gov, Long-Term Care Ombudsman program. Be compassionate — acknowledge the difficulty of caregiving when appropriate. Include only sections relevant to this person's actual data. Include 3–6 sections total.
-
-If conditions, medications, or mobility needs are listed, address those specifically. If insurance is listed, include one section on navigating coverage. Always include a brief caregiver wellbeing section.
-
-Respond with ONLY a valid JSON array. No markdown fences, no other text.`;
-
     try {
-      const res = await fetch('/api/anthropic/messages', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': apiKey,
-          'anthropic-version': '2023-06-01',
-          'anthropic-dangerous-direct-browser-access': 'true',
-        },
-        body: JSON.stringify({
-          model: 'claude-haiku-4-5-20251001',
-          max_tokens: 2048,
-          messages: [{ role: 'user', content: prompt }],
-        }),
-      });
-      if (!res.ok) {
-        const t = await res.text();
-        let msg = t;
-        try { msg = JSON.parse(t)?.error?.message ?? t; } catch {}
-        throw new Error(msg);
-      }
-      const json = await res.json();
-      const raw  = json.content[0].text.trim().replace(/^```[a-z]*\n?/i, '').replace(/```$/, '').trim();
-      const sections = JSON.parse(raw);
+      // Generated on the server (careGuidance) — the AI key never ships in the app
+      const { data: result } = await httpsCallable(getFunctions(), 'careGuidance', { timeout: 120000 })({ profile, settingContext });
+      const sections = result.sections;
       setGuidance(sections);
       setGuidanceDirty(false);
       setGuidanceSnapshot(JSON.stringify(data));

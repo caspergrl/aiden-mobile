@@ -15,11 +15,6 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      '/api/anthropic': {
-        target: 'https://api.anthropic.com',
-        changeOrigin: true,
-        rewrite: path => path.replace(/^\/api\/anthropic/, '/v1'),
-      },
       '/api/google-calendar': {
         target: 'https://www.googleapis.com',
         changeOrigin: true,
