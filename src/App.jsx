@@ -5792,7 +5792,7 @@ export default function AidenApp() {
           await updateDoc(doc(db, 'users', user.uid), { orgId: null, orgRole: null }).catch(() => {});
         }
         // Check for pending invites
-        const q = query(collection(db, 'orgInvites'), where('email', '==', user.email), where('status', '==', 'pending'));
+        const q = query(collection(db, 'orgInvites'), where('email', '==', (user.email || '').toLowerCase()), where('status', '==', 'pending')); // invites are stored lowercase
         const invSnap = await getDocs(q);
         if (!invSnap.empty) {
           const invDoc = invSnap.docs[0];
@@ -5801,8 +5801,9 @@ export default function AidenApp() {
           batch.set(doc(db, 'organizations', inv.orgId, 'members', user.uid), {
             uid: user.uid, email: user.email, name: profile?.name || user.displayName || '',
             role: inv.role, addedAt: serverTimestamp(), addedBy: inv.invitedBy,
+            inviteId: invDoc.id, // security rules check this pending invite
           });
-          batch.update(doc(db, 'users', user.uid), { orgId: inv.orgId, orgRole: inv.role });
+          batch.set(doc(db, 'users', user.uid), { orgId: inv.orgId, orgRole: inv.role }, { merge: true });
           batch.update(invDoc.ref, { status: 'accepted', acceptedAt: serverTimestamp() });
           await batch.commit();
           const orgSnap = await getDoc(doc(db, 'organizations', inv.orgId));
