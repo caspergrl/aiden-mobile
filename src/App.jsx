@@ -5039,11 +5039,11 @@ function ResourcesTab({ resources, onAdd, onUpdate, onDelete, recipients, user }
       <p style={{ fontSize: 10, fontWeight: 700, color: C.mutedLight, letterSpacing: 1.2, textTransform: "uppercase", fontFamily: sans, marginBottom: 10 }}>Your Links</p>
 
       {/* Search */}
-      <div style={{ position: "relative", marginBottom: 16 }}>
+      {resources.length > 0 && <div style={{ position: "relative", marginBottom: 16 }}>
         <Search size={14} color={C.mutedLight} style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", pointerEvents: "none" }} />
         <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search resources…"
           style={{ width: "100%", border: `1.5px solid ${C.border}`, borderRadius: 14, padding: "10px 14px 10px 36px", fontSize: 14, color: C.text, fontFamily: sans, outline: "none", background: "#fff", boxSizing: "border-box" }} />
-      </div>
+      </div>}
 
       {/* Resource cards */}
       <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -5153,7 +5153,7 @@ function ResourcesTab({ resources, onAdd, onUpdate, onDelete, recipients, user }
       </>)}
 
       {/* FAB */}
-      {resTab === "links" && <button onClick={() => setShowAdd(true)}
+      {resTab === "links" && resources.length > 0 && <button onClick={() => setShowAdd(true)}
         style={{ position: "fixed", bottom: 90, right: 20, width: 52, height: 52, borderRadius: "50%", background: `linear-gradient(135deg, ${C.rose}, #7a3a3a)`, border: "none", boxShadow: "0 4px 16px rgba(200,92,85,0.4)", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", zIndex: 50 }}>
         <Plus size={22} color="#fff" />
       </button>}
