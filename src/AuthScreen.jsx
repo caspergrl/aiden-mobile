@@ -3,6 +3,17 @@ import { signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswor
 import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { C, serif, sans } from '@shared/theme';
+import { useFieldErrors, FieldError, ERROR_RED, requiredError, emailError, firstError } from './validation';
+
+// Which field each auth error belongs under
+const ERR_FIELD = {
+  'auth/user-not-found':       'email',
+  'auth/email-already-in-use': 'email',
+  'auth/invalid-email':        'email',
+  'auth/wrong-password':       'password',
+  'auth/weak-password':        'password',
+  'auth/invalid-credential':   'password',
+};
 
 export default function AuthScreen() {
   const [mode, setMode] = useState('signin'); // 'signin' | 'signup' | 'forgot'
@@ -12,9 +23,25 @@ export default function AuthScreen() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [resetSent, setResetSent] = useState(false);
+  const [serverErr, setServerErr] = useState({ field: null, msg: '' });
+  const srv = f => (serverErr.field === f ? serverErr.msg : '');
+  const { errors, check, reset: resetErrors } = useFieldErrors(sub => ({
+    email:    firstError(requiredError(email, 'Email', sub), emailError(email, sub), srv('email')),
+    password: mode === 'forgot' ? '' : firstError(
+      requiredError(password, 'Password', sub),
+      mode === 'signup' && sub && password && password.length < 6 ? 'Password must be at least 6 characters' : '',
+      srv('password'),
+    ),
+  }));
+  function showAuthError(code, msg) {
+    if (ERR_FIELD[code]) setServerErr({ field: ERR_FIELD[code], msg });
+    else setError(msg);
+  }
+  const fieldStyle = err => ({ width: '100%', background: '#f7f5f2', border: `1px solid ${err ? ERROR_RED : '#ede5d8'}`, borderRadius: 12, padding: '13px 16px', fontSize: 15, fontFamily: sans, color: '#26201a', outline: 'none' });
 
   async function handleSubmit() {
-    if (!email.trim() || !password.trim()) return;
+    setServerErr({ field: null, msg: '' });
+    if (!check()) return;
     setLoading(true);
     setError('');
 
@@ -48,13 +75,14 @@ export default function AuthScreen() {
         'auth/invalid-credential': 'Incorrect email or password.',
         'auth/timeout': 'Connection timed out. Check your network and try again.',
       };
-      setError(msgs[e.code] || `Something went wrong (${e.code || e.message}). Please try again.`);
+      showAuthError(e.code, msgs[e.code] || `Something went wrong (${e.code || e.message}). Please try again.`);
     }
     setLoading(false);
   }
 
   async function handleForgotPassword() {
-    if (!email.trim()) return;
+    setServerErr({ field: null, msg: '' });
+    if (!check()) return;
     setLoading(true);
     setError('');
     try {
@@ -65,20 +93,20 @@ export default function AuthScreen() {
         'auth/user-not-found': 'No account found with that email.',
         'auth/invalid-email': 'Please enter a valid email address.',
       };
-      setError(msgs[e.code] || 'Something went wrong. Please try again.');
+      showAuthError(e.code, msgs[e.code] || 'Something went wrong. Please try again.');
     }
     setLoading(false);
   }
 
   function goToForgot() {
     setMode('forgot');
-    setError('');
+    setError(''); resetErrors(); setServerErr({ field: null, msg: '' });
     setResetSent(false);
   }
 
   function goToSignIn() {
     setMode('signin');
-    setError('');
+    setError(''); resetErrors(); setServerErr({ field: null, msg: '' });
     setResetSent(false);
   }
 
@@ -173,12 +201,13 @@ export default function AuthScreen() {
                   <input
                     type="email"
                     value={email}
-                    onChange={e => setEmail(e.target.value)}
+                    onChange={e => { setEmail(e.target.value); setServerErr({ field: null, msg: '' }); }}
                     placeholder="your@email.com"
                     autoCapitalize="none"
                     onKeyDown={e => e.key === 'Enter' && handleForgotPassword()}
-                    style={{ width: '100%', background: '#f7f5f2', border: '1px solid #ede5d8', borderRadius: 12, padding: '13px 16px', fontSize: 15, fontFamily: sans, color: '#26201a', outline: 'none' }}
+                    style={fieldStyle(errors.email)}
                   />
+                  <FieldError msg={errors.email} />
                 </div>
 
                 {error && (
@@ -187,8 +216,8 @@ export default function AuthScreen() {
 
                 <button
                   onClick={handleForgotPassword}
-                  disabled={loading || !email.trim()}
-                  style={{ width: '100%', background: loading || !email.trim() ? '#ede5d8' : '#904848', border: 'none', borderRadius: 14, padding: '15px', color: 'white', fontFamily: sans, fontSize: 15, fontWeight: 700, cursor: loading || !email.trim() ? 'default' : 'pointer', marginTop: 4, transition: 'background 0.2s' }}
+                  disabled={loading}
+                  style={{ width: '100%', background: loading ? '#ede5d8' : '#904848', border: 'none', borderRadius: 14, padding: '15px', color: 'white', fontFamily: sans, fontSize: 15, fontWeight: 700, cursor: loading ? 'default' : 'pointer', marginTop: 4, transition: 'background 0.2s' }}
                 >
                   {loading ? 'Sending…' : 'Send Reset Link'}
                 </button>
@@ -214,11 +243,12 @@ export default function AuthScreen() {
               <input
                 type="email"
                 value={email}
-                onChange={e => setEmail(e.target.value)}
+                onChange={e => { setEmail(e.target.value); setServerErr({ field: null, msg: '' }); }}
                 placeholder="your@email.com"
                 autoCapitalize="none"
-                style={{ width: '100%', background: '#f7f5f2', border: '1px solid #ede5d8', borderRadius: 12, padding: '13px 16px', fontSize: 15, fontFamily: sans, color: '#26201a', outline: 'none' }}
+                style={fieldStyle(errors.email)}
               />
+              <FieldError msg={errors.email} />
             </div>
 
             <div style={{ marginBottom: 4 }}>
@@ -226,11 +256,12 @@ export default function AuthScreen() {
               <input
                 type="password"
                 value={password}
-                onChange={e => setPassword(e.target.value)}
+                onChange={e => { setPassword(e.target.value); setServerErr({ field: null, msg: '' }); }}
                 placeholder="••••••••"
                 onKeyDown={e => e.key === 'Enter' && handleSubmit()}
-                style={{ width: '100%', background: '#f7f5f2', border: '1px solid #ede5d8', borderRadius: 12, padding: '13px 16px', fontSize: 15, fontFamily: sans, color: '#26201a', outline: 'none' }}
+                style={fieldStyle(errors.password)}
               />
+              <FieldError msg={errors.password} />
             </div>
 
             {mode === 'signin' && (
@@ -250,14 +281,14 @@ export default function AuthScreen() {
 
             <button
               onClick={handleSubmit}
-              disabled={loading || !email.trim() || !password.trim()}
-              style={{ width: '100%', background: loading || !email.trim() || !password.trim() ? '#ede5d8' : '#904848', border: 'none', borderRadius: 14, padding: '15px', color: 'white', fontFamily: sans, fontSize: 15, fontWeight: 700, cursor: loading || !email.trim() || !password.trim() ? 'default' : 'pointer', marginTop: 16, transition: 'background 0.2s' }}
+              disabled={loading}
+              style={{ width: '100%', background: loading ? '#ede5d8' : '#904848', border: 'none', borderRadius: 14, padding: '15px', color: 'white', fontFamily: sans, fontSize: 15, fontWeight: 700, cursor: loading ? 'default' : 'pointer', marginTop: 16, transition: 'background 0.2s' }}
             >
               {loading ? 'Please wait…' : mode === 'signin' ? 'Sign In' : 'Create Account'}
             </button>
 
             <button
-              onClick={() => { setMode(m => m === 'signin' ? 'signup' : 'signin'); setError(''); }}
+              onClick={() => { setMode(m => m === 'signin' ? 'signup' : 'signin'); setError(''); resetErrors(); setServerErr({ field: null, msg: '' }); }}
               style={{ width: '100%', background: 'none', border: 'none', marginTop: 20, color: '#8a8076', fontFamily: sans, fontSize: 13, cursor: 'pointer' }}
             >
               {mode === 'signin' ? "Don't have an account? " : 'Already have an account? '}

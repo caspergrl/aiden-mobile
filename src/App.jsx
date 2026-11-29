@@ -4,6 +4,7 @@ import { saveTokens, loadTokens, clearTokens } from './secureTokens';
 import AuthScreen from './AuthScreen';
 import { SAMPLE_RECIPIENT, SAMPLE_TODO, SAMPLE_BADGE_STYLE } from './sampleData';
 import { fetchEpicPatientProfile, epicInitials } from './epicProfile';
+import { useFieldErrors, FieldError, errBorder, ERROR_RED, requiredError, phoneError, emailError, urlError, firstError } from './validation';
 import { auth, db, storage } from './firebase';
 import { onAuthStateChanged, signOut, updateProfile, sendPasswordResetEmail } from 'firebase/auth';
 import { collection, doc, getDocs, getDoc, addDoc, updateDoc, deleteDoc, setDoc, writeBatch, query, where, serverTimestamp } from 'firebase/firestore';
@@ -216,6 +217,17 @@ function BackBtn({ onBack, label = "Back" }) {
 }
 
 // ─── PROFILE SHEET ────────────────────────────────────────────────────────────
+
+// Action bar pinned to the bottom of a scrolling bottom sheet. Use as the last
+// child of the sheet; the sheet must have no bottom padding (the footer supplies
+// it via padBottom) and padX must match the sheet's side padding.
+function SheetFooter({ children, padX = 20, padBottom = 44, style }) {
+  return (
+    <div style={{ position:"sticky", bottom:0, zIndex:2, background:C.card, borderTop:`1px solid ${C.border}`, margin:`20px -${padX}px 0`, padding:`14px ${padX}px ${padBottom}px`, display:"flex", gap:10, ...style }}>
+      {children}
+    </div>
+  );
+}
 
 function LegalDocSheet({ title, onClose, children }) {
   return (
@@ -780,8 +792,14 @@ function AccountPage({ user, notifPrefs, onSaveNotifPrefs, onClose, onSignOut, o
   const initial     = (user?.displayName?.[0] || user?.email?.[0] || '?').toUpperCase();
   const displayName = user?.displayName || user?.email?.split('@')[0] || 'Account';
 
+  const [nameTried, setNameTried] = useState(false);
+  const nameErr = requiredError(nameBuf, 'Full name', nameTried);
+  const { errors: npErrors, check: checkNp } = useFieldErrors(sub => ({ phone: phoneError(np.phone, sub) }));
+
   async function saveName() {
+    setNameTried(true);
     if (!nameBuf.trim() || saving) return;
+    setNameTried(false);
     setSaving(true); setError('');
     try {
       await updateProfile(auth.currentUser, { displayName: nameBuf.trim() });
@@ -819,6 +837,7 @@ function AccountPage({ user, notifPrefs, onSaveNotifPrefs, onClose, onSignOut, o
   }
 
   async function saveNotifPrefs() {
+    if (!checkNp()) return;
     await onSaveNotifPrefs?.(np);
     setNotifSaved(true);
     setTimeout(() => setNotifSaved(false), 2000);
@@ -884,11 +903,12 @@ function AccountPage({ user, notifPrefs, onSaveNotifPrefs, onClose, onSignOut, o
                   {editingName ? (
                     <div style={{ display:'flex', gap:8, marginTop:6 }}>
                       <input value={nameBuf} onChange={e => setNameBuf(e.target.value)} onKeyDown={e => e.key==='Enter' && saveName()}
-                        placeholder="Your name" style={{ flex:1, background:C.bg, border:`1px solid ${C.border}`, borderRadius:10, padding:'8px 10px', fontSize:14, fontFamily:sans, color:C.text, outline:'none' }}/>
-                      <button onClick={saveName} disabled={saving||!nameBuf.trim()} style={{ background:C.rose, color:'white', border:'none', borderRadius:10, padding:'8px 10px', fontSize:12, fontWeight:700, fontFamily:sans, cursor:'pointer', opacity:saving||!nameBuf.trim()?0.5:1 }}>{saving?'…':'Save'}</button>
-                      <button onClick={() => setEditingName(false)} style={{ background:C.bg, border:'none', borderRadius:10, padding:'8px 10px', fontSize:12, color:C.muted, fontFamily:sans, cursor:'pointer' }}>Cancel</button>
+                        placeholder="Your name" style={{ flex:1, background:C.bg, border:`1px solid ${nameErr ? ERROR_RED : C.border}`, borderRadius:10, padding:'8px 10px', fontSize:14, fontFamily:sans, color:C.text, outline:'none' }}/>
+                      <button onClick={saveName} disabled={saving} style={{ background:C.rose, color:'white', border:'none', borderRadius:10, padding:'8px 10px', fontSize:12, fontWeight:700, fontFamily:sans, cursor:'pointer', opacity:saving||!nameBuf.trim()?0.5:1 }}>{saving?'…':'Save'}</button>
+                      <button onClick={() => { setEditingName(false); setNameTried(false); }} style={{ background:C.bg, border:'none', borderRadius:10, padding:'8px 10px', fontSize:12, color:C.muted, fontFamily:sans, cursor:'pointer' }}>Cancel</button>
                     </div>
                   ) : <p style={{ fontSize:14, color:C.text, fontFamily:sans }}>{user?.displayName || '—'}</p>}
+                  {editingName && <FieldError msg={nameErr} />}
                 </div>
                 {!editingName && (
                   <button onClick={() => { setEditingName(true); setNameBuf(user?.displayName||''); }}
@@ -909,6 +929,7 @@ function AccountPage({ user, notifPrefs, onSaveNotifPrefs, onClose, onSignOut, o
               <input type="tel" value={np.phone || ''} onChange={e => setNp(p => ({ ...p, phone: e.target.value }))}
                 placeholder="+1 (555) 000-0000"
                 style={{ width:'100%', background:'transparent', border:'none', padding:0, fontSize:14, fontFamily:sans, color:C.text, outline:'none', marginTop:2 }}/>
+              <FieldError msg={npErrors.phone} />
             </div>
             {/* Password */}
             <div style={{ padding:14 }}>
@@ -1003,6 +1024,7 @@ function AccountPage({ user, notifPrefs, onSaveNotifPrefs, onClose, onSignOut, o
             </p>
           )}
 
+          {npErrors.phone && <FieldError msg="Fix the phone number on the Profile tab before saving." style={{ marginBottom:8 }} />}
           <button onClick={saveNotifPrefs} style={{ width:'100%', background:`linear-gradient(135deg,${C.rose},${C.roseDark})`, color:'white', border:'none', borderRadius:14, padding:'13px 0', fontSize:14, fontWeight:700, fontFamily:sans, cursor:'pointer' }}>
             {notifSaved ? '✓ Saved' : 'Save preferences'}
           </button>
@@ -1235,11 +1257,14 @@ function NotificationSettingsSheet({ role, phone, reminderMethods, onSave, onClo
   ];
 
   const smsSelected = selMethods.includes('sms');
+  const { errors: phoneErrors, check: checkPhone } = useFieldErrors(sub => ({
+    phone: smsSelected ? firstError(requiredError(selPhone, 'Mobile number', sub), phoneError(selPhone, sub)) : '',
+  }));
 
   return (
     <div style={{ position:"fixed", inset:0, zIndex:300, display:"flex", flexDirection:"column", justifyContent:"flex-end" }}>
       <div style={{ position:"absolute", inset:0, background:"rgba(38,32,26,0.45)" }} onClick={onClose}/>
-      <div style={{ position:"relative", background:"#ffffff", borderRadius:"22px 22px 0 0", padding:"24px 20px 44px", zIndex:1, maxHeight:"90vh", overflowY:"auto" }}>
+      <div style={{ position:"relative", background:"#ffffff", borderRadius:"22px 22px 0 0", padding:"24px 20px 0", zIndex:1, maxHeight:"90vh", overflowY:"auto" }}>
 
         <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:20 }}>
           <h3 style={{ fontSize:18, fontWeight:600, fontFamily:serif, color:C.text }}>Notification settings</h3>
@@ -1288,18 +1313,19 @@ function NotificationSettingsSheet({ role, phone, reminderMethods, onSave, onClo
               value={selPhone}
               onChange={e => setSelPhone(e.target.value)}
               placeholder="+1 (555) 000-0000"
-              style={{ width:"100%", background:"#f7f5f2", border:`1px solid ${C.border}`, borderRadius:12, padding:"12px 14px", fontSize:14, fontFamily:sans, color:C.text, outline:"none", boxSizing:"border-box" }}
+              style={{ width:"100%", background:"#f7f5f2", border:`1px solid ${phoneErrors.phone ? ERROR_RED : C.border}`, borderRadius:12, padding:"12px 14px", fontSize:14, fontFamily:sans, color:C.text, outline:"none", boxSizing:"border-box" }}
             />
+            <FieldError msg={phoneErrors.phone} />
             <p style={{ fontSize:11, color:C.mutedLight, fontFamily:sans, marginTop:6, lineHeight:1.5 }}>Used only for appointment and medication reminders. Standard messaging rates may apply.</p>
           </div>
         )}
 
-        <button
-          onClick={() => { onSave({ role: selRole, phone: selPhone, methods: selMethods }); onClose(); }}
+        <SheetFooter><button
+          onClick={() => { if (!checkPhone()) return; onSave({ role: selRole, phone: selPhone, methods: selMethods }); onClose(); }}
           style={{ width:"100%", background:`linear-gradient(135deg,${C.rose},${C.roseDark})`, color:"white", border:"none", borderRadius:14, padding:"14px 0", fontSize:15, fontWeight:700, fontFamily:sans, cursor:"pointer" }}
         >
           Save
-        </button>
+        </button></SheetFooter>
       </div>
     </div>
   );
@@ -1501,7 +1527,7 @@ function AppointmentSheet({ appt, recipients, onUpdate, onDelete, onClose }) {
     <div style={{ position:"fixed", inset:0, zIndex:300, display:"flex", flexDirection:"column", justifyContent:"flex-end" }}>
       {showShareSheet && <ApptShareSheet appt={appt} recipients={recipients} onClose={() => setShowShareSheet(false)} />}
       <div style={{ position:"absolute", inset:0, background:"rgba(38,32,26,0.45)" }} onClick={onClose}/>
-      <div style={{ position:"relative", background:C.card, borderRadius:"22px 22px 0 0", padding:"24px 20px 44px", zIndex:1, maxHeight:"88vh", overflowY:"auto" }}>
+      <div style={{ position:"relative", background:C.card, borderRadius:"22px 22px 0 0", padding:"24px 20px 0", zIndex:1, maxHeight:"88vh", overflowY:"auto" }}>
 
         {mode === 'view' ? (
           <>
@@ -1536,7 +1562,7 @@ function AppointmentSheet({ appt, recipients, onUpdate, onDelete, onClose }) {
             </div>
 
             {/* Actions */}
-            <div style={{ display:"flex", gap:10 }}>
+            <SheetFooter>
               <button onClick={() => { setBuf({ ...appt, _time24: to24h(appt.time) }); setMode('edit'); }} style={{ flex:1, background:C.roseLight, color:C.roseDark, border:"none", borderRadius:14, padding:"12px 0", fontSize:14, fontWeight:700, fontFamily:sans, cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center", gap:6 }}>
                 <Pencil size={14}/> Edit
               </button>
@@ -1546,7 +1572,7 @@ function AppointmentSheet({ appt, recipients, onUpdate, onDelete, onClose }) {
               <button onClick={() => { onDelete(appt.id); onClose(); }} style={{ background:C.bg, border:`1px solid ${C.border}`, borderRadius:14, padding:"12px 16px", color:C.muted, fontFamily:sans, fontSize:13, fontWeight:600, cursor:"pointer", display:"flex", alignItems:"center", gap:5 }}>
                 <Trash2 size={14}/> Delete
               </button>
-            </div>
+            </SheetFooter>
           </>
         ) : (
           <>
@@ -1619,10 +1645,10 @@ function AppointmentSheet({ appt, recipients, onUpdate, onDelete, onClose }) {
                 </div>
               </div>
             </div>
-            <div style={{ display:"flex", gap:10, marginTop:20 }}>
+            <SheetFooter>
               <button onClick={handleSave} style={{ flex:1, background:`linear-gradient(135deg,${C.rose},${C.roseDark})`, color:"white", border:"none", borderRadius:14, padding:"13px 0", fontSize:14, fontWeight:700, fontFamily:sans, cursor:"pointer" }}>Save changes</button>
               <button onClick={()=>setMode('view')} style={{ flex:1, background:C.bg, color:C.muted, border:"none", borderRadius:14, padding:"13px 0", fontSize:14, fontWeight:600, fontFamily:sans, cursor:"pointer" }}>Cancel</button>
-            </div>
+            </SheetFooter>
           </>
         )}
       </div>
@@ -1677,12 +1703,15 @@ function MedSheet({ initial, recipientId, recipients, onSave, onDelete, onClose 
   function addTime()    { if (form.times.length < 4) set('times', [...form.times, '8:00 AM']); }
   function removeTime(i){ set('times', form.times.filter((_,j) => j !== i)); }
 
-  const canSave = form.name.trim() && form.recipientId;
+  const { errors: medErrors, check: checkMed } = useFieldErrors(sub => ({
+    recipientId: sub && !form.recipientId ? 'Choose who this medication is for' : '',
+    name:        requiredError(form.name, 'Medication name', sub),
+  }));
 
   return (
     <div style={{ position:'fixed', inset:0, zIndex:400, display:'flex', flexDirection:'column', justifyContent:'flex-end' }}>
       <div onClick={onClose} style={{ position:'absolute', inset:0, background:'rgba(38,32,26,0.45)' }} />
-      <div style={{ position:'relative', background:'#fff', borderRadius:'22px 22px 0 0', padding:'24px 20px 44px', zIndex:1, maxHeight:'90vh', overflowY:'auto' }}>
+      <div style={{ position:'relative', background:'#fff', borderRadius:'22px 22px 0 0', padding:'24px 20px 0', zIndex:1, maxHeight:'90vh', overflowY:'auto' }}>
         <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:20 }}>
           <h3 style={{ fontSize:18, fontWeight:600, fontFamily:serif, color:C.text }}>{initial ? 'Edit medication' : 'Add medication'}</h3>
           <button onClick={onClose} style={{ background:'none', border:'none', cursor:'pointer', padding:4 }}><X size={18} color={C.muted}/></button>
@@ -1705,6 +1734,7 @@ function MedSheet({ initial, recipientId, recipients, onSave, onDelete, onClose 
                 );
               })}
             </div>
+            <FieldError msg={medErrors.recipientId} />
           </div>
         )}
 
@@ -1717,7 +1747,8 @@ function MedSheet({ initial, recipientId, recipients, onSave, onDelete, onClose 
           <div key={key} style={{ marginBottom:14 }}>
             <p style={{ fontSize:11, fontWeight:700, color:C.mutedLight, letterSpacing:0.8, textTransform:'uppercase', fontFamily:sans, marginBottom:6 }}>{label}</p>
             <input type={type} value={form[key]} onChange={e => set(key, e.target.value)} placeholder={placeholder}
-              style={{ width:'100%', background:'#f7f5f2', border:`1px solid ${C.border}`, borderRadius:10, padding:'10px 12px', fontSize:14, fontFamily:sans, color:C.text, outline:'none', boxSizing:'border-box' }} />
+              style={{ width:'100%', background:'#f7f5f2', border:`1px solid ${medErrors[key] ? ERROR_RED : C.border}`, borderRadius:10, padding:'10px 12px', fontSize:14, fontFamily:sans, color:C.text, outline:'none', boxSizing:'border-box' }} />
+            <FieldError msg={medErrors[key]} />
           </div>
         ))}
 
@@ -1753,9 +1784,9 @@ function MedSheet({ initial, recipientId, recipients, onSave, onDelete, onClose 
             style={{ width:'100%', background:'#f7f5f2', border:`1px solid ${C.border}`, borderRadius:10, padding:'10px 12px', fontSize:14, fontFamily:sans, color:C.text, outline:'none', boxSizing:'border-box', resize:'none' }} />
         </div>
 
-        <div style={{ display:'flex', gap:10 }}>
-          <button onClick={() => canSave && onSave(form)} disabled={!canSave}
-            style={{ flex:1, background:`linear-gradient(135deg,${C.rose},${C.roseDark})`, color:'white', border:'none', borderRadius:14, padding:'13px 0', fontSize:14, fontWeight:700, fontFamily:sans, cursor:canSave?'pointer':'not-allowed', opacity:canSave?1:0.5 }}>
+        <SheetFooter>
+          <button onClick={() => checkMed() && onSave(form)}
+            style={{ flex:1, background:`linear-gradient(135deg,${C.rose},${C.roseDark})`, color:'white', border:'none', borderRadius:14, padding:'13px 0', fontSize:14, fontWeight:700, fontFamily:sans, cursor:'pointer' }}>
             Save
           </button>
           {initial && !confirmDel && (
@@ -1770,7 +1801,7 @@ function MedSheet({ initial, recipientId, recipients, onSave, onDelete, onClose 
               Remove
             </button>
           )}
-        </div>
+        </SheetFooter>
       </div>
     </div>
   );
@@ -2030,13 +2061,19 @@ function RecipientsPage({ recipients, onSelect, onBack, onAdd, onDelete }) {
   const [form, setForm] = useState(BLANK_RECIP);
   const [saving, setSaving] = useState(false);
 
+  const { errors: addErrors, check: checkAdd, reset: resetAddErrors } = useFieldErrors(sub => ({
+    name:      requiredError(form.name, 'Full name', sub),
+    birthdate: requiredError(form.birthdate, 'Date of birth', sub),
+    address:   requiredError(form.address, 'Address', sub),
+  }));
   async function handleAdd() {
-    if (!form.name.trim() || !form.birthdate || !form.address.trim()) return;
+    if (!checkAdd()) return;
     setSaving(true);
     await onAdd({ ...form });
     setSaving(false);
     setShowAdd(false);
     setForm(BLANK_RECIP);
+    resetAddErrors();
   }
 
   return (
@@ -2086,16 +2123,16 @@ function RecipientsPage({ recipients, onSelect, onBack, onAdd, onDelete }) {
       {showAdd && (
         <div style={{ position: "fixed", inset: 0, zIndex: 100, display: "flex", flexDirection: "column", justifyContent: "flex-end" }}>
           <div style={{ position: "absolute", inset: 0, background: "rgba(38,32,26,0.45)" }} onClick={() => setShowAdd(false)} />
-          <div style={{ position: "relative", background: C.card, borderRadius: "22px 22px 0 0", padding: "24px 20px 36px", zIndex: 1, maxHeight: "85vh", overflowY: "auto" }}>
+          <div style={{ position: "relative", background: C.card, borderRadius: "22px 22px 0 0", padding: "24px 20px 0", zIndex: 1, maxHeight: "85vh", overflowY: "auto" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
               <h3 style={{ fontSize: 20, fontWeight: 600, fontFamily: serif, color: C.text }}>Add Care Recipient</h3>
               <button onClick={() => setShowAdd(false)} style={{ background: "none", border: "none", cursor: "pointer", padding: 4 }}><X size={20} color={C.muted} /></button>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-              <EditInput value={form.name} onChange={v => setForm(f => ({ ...f, name: v }))} placeholder="Full name *" />
+              <EditInput value={form.name} onChange={v => setForm(f => ({ ...f, name: v }))} placeholder="Full name *" error={addErrors.name} />
               <div>
                 <p style={{ fontSize: 11, color: C.muted, fontFamily: sans, marginBottom: 4 }}>Date of birth *</p>
-                <input type="date" value={form.birthdate} onChange={e => setForm(f => ({ ...f, birthdate: e.target.value }))} max={todayStr()} style={{ width: "100%", background: "#f7f5f2", border: `1px solid ${C.border}`, borderRadius: 10, padding: "8px 12px", fontSize: 13, fontFamily: sans, color: C.text, outline: "none", boxSizing: "border-box" }} />
+                <input type="date" value={form.birthdate} onChange={e => setForm(f => ({ ...f, birthdate: e.target.value }))} max={todayStr()} style={{ width: "100%", background: "#f7f5f2", border: `1px solid ${C.border}`, borderRadius: 10, padding: "8px 12px", fontSize: 13, fontFamily: sans, color: C.text, outline: "none", boxSizing: "border-box", ...errBorder(addErrors.birthdate) }} /><FieldError msg={addErrors.birthdate} />
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                 <EditInput value={form.nickname} onChange={v => setForm(f => ({ ...f, nickname: v }))} placeholder="Nickname" />
@@ -2103,7 +2140,7 @@ function RecipientsPage({ recipients, onSelect, onBack, onAdd, onDelete }) {
               </div>
               <div>
                 <p style={{ fontSize: 11, color: C.muted, fontFamily: sans, marginBottom: 4 }}>Home / facility address *</p>
-                <PlacesInput value={form.address} onChange={v => setForm(f => ({ ...f, address: v }))} placeholder="Start typing an address…" style={{ width: "100%", background: "#f7f5f2", border: `1px solid ${C.border}`, borderRadius: 10, padding: "8px 12px", fontSize: 13, fontFamily: sans, color: C.text, outline: "none", boxSizing: "border-box" }} />
+                <PlacesInput value={form.address} onChange={v => setForm(f => ({ ...f, address: v }))} placeholder="Start typing an address…" style={{ width: "100%", background: "#f7f5f2", border: `1px solid ${C.border}`, borderRadius: 10, padding: "8px 12px", fontSize: 13, fontFamily: sans, color: C.text, outline: "none", boxSizing: "border-box", ...errBorder(addErrors.address) }} /><FieldError msg={addErrors.address} />
               </div>
               <div>
                 <p style={{ fontSize: 11, color: C.muted, fontFamily: sans, marginBottom: 6 }}>Is {form.name.trim() || "this person"} at a care facility?</p>
@@ -2137,14 +2174,14 @@ function RecipientsPage({ recipients, onSelect, onBack, onAdd, onDelete }) {
                 </div>
               </div>
             </div>
-            <div style={{ display: "flex", gap: 10, marginTop: 20 }}>
-              {(() => { const dis = saving || !form.name.trim() || !form.birthdate || !form.address.trim(); return (
+            <SheetFooter padBottom={36}>
+              {(() => { const dis = saving; return (
               <button onClick={handleAdd} disabled={dis} style={{ flex: 1, background: dis ? C.border : `linear-gradient(135deg, ${C.rose}, ${C.roseDark})`, color: "white", border: "none", borderRadius: 14, padding: "13px 0", fontSize: 14, fontWeight: 600, fontFamily: sans, cursor: dis ? "default" : "pointer" }}>
                 {saving ? "Saving…" : "Add recipient"}
               </button>
               ); })()}
               <button onClick={() => setShowAdd(false)} style={{ flex: 1, background: C.bg, color: C.muted, border: "none", borderRadius: 14, padding: "13px 0", fontSize: 14, fontWeight: 600, fontFamily: sans, cursor: "pointer" }}>Cancel</button>
-            </div>
+            </SheetFooter>
           </div>
         </div>
       )}
@@ -2154,11 +2191,13 @@ function RecipientsPage({ recipients, onSelect, onBack, onAdd, onDelete }) {
 
 // ─── RECIPIENT PROFILE ─────────────────────────────────────────────────────────
 
-function EditInput({ value, onChange, placeholder, multiline }) {
-  const s = { width: "100%", background: "#f7f5f2", border: `1px solid ${C.border}`, borderRadius: 10, padding: "8px 12px", fontSize: 13, fontFamily: sans, color: C.text, outline: "none", boxSizing: "border-box" };
-  return multiline
+function EditInput({ value, onChange, placeholder, multiline, error, type }) {
+  const s = { width: "100%", background: "#f7f5f2", border: `1px solid ${error ? ERROR_RED : C.border}`, borderRadius: 10, padding: "8px 12px", fontSize: 13, fontFamily: sans, color: C.text, outline: "none", boxSizing: "border-box" };
+  const field = multiline
     ? <textarea value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder} rows={4} style={{ ...s, resize: "none", lineHeight: 1.6 }} />
-    : <input value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder} style={s} />;
+    : <input type={type || "text"} value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder} style={s} />;
+  if (error === undefined) return field;
+  return <div>{field}<FieldError msg={error} /></div>;
 }
 
 function EditBtn({ onClick, col }) {
@@ -2206,7 +2245,7 @@ function MobileInsuranceModal({ recipient, onClose, onSave }) {
   return (
     <div style={{ position: "fixed", inset: 0, zIndex: 200, display: "flex", flexDirection: "column", justifyContent: "flex-end" }}>
       <div style={{ position: "absolute", inset: 0, background: "rgba(38,32,26,0.5)" }} onClick={onClose} />
-      <div style={{ position: "relative", background: C.card, borderRadius: "22px 22px 0 0", padding: "22px 18px 36px", zIndex: 1, maxHeight: "90vh", overflowY: "auto" }}>
+      <div style={{ position: "relative", background: C.card, borderRadius: "22px 22px 0 0", padding: "22px 18px 0", zIndex: 1, maxHeight: "90vh", overflowY: "auto" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
           <p style={{ fontSize: 18, fontWeight: 600, color: C.text, fontFamily: serif }}>Insurance Plans</p>
           <button onClick={onClose} style={{ background: C.bg, border: "none", borderRadius: "50%", width: 32, height: 32, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
@@ -2265,10 +2304,10 @@ function MobileInsuranceModal({ recipient, onClose, onSave }) {
           </div>
         </div>
 
-        <button onClick={handleSave}
-          style={{ width: "100%", marginTop: 20, background: `linear-gradient(135deg, ${C.rose}, #7a3a3a)`, border: "none", borderRadius: 16, padding: "14px 0", color: "#fff", fontSize: 15, fontWeight: 700, fontFamily: sans, cursor: "pointer" }}>
+        <SheetFooter padX={18} padBottom={36}><button onClick={handleSave}
+          style={{ width: "100%", background: `linear-gradient(135deg, ${C.rose}, #7a3a3a)`, border: "none", borderRadius: 16, padding: "14px 0", color: "#fff", fontSize: 15, fontWeight: 700, fontFamily: sans, cursor: "pointer" }}>
           Save Plans
-        </button>
+        </button></SheetFooter>
       </div>
     </div>
   );
@@ -2290,11 +2329,12 @@ function MobileCareChangeSheet({ recipientId, onClose, onAdd }) {
   const [date, setDate]       = useState(today);
   const ct = CHANGE_TYPES.find(c => c.id === type);
   const inpStyle = { width: '100%', background: '#f7f5f2', border: `1px solid ${C.border}`, borderRadius: 12, padding: '12px 14px', fontSize: 14, fontFamily: sans, color: C.text, outline: 'none', boxSizing: 'border-box' };
+  const { errors: chgErrors, check: checkChg } = useFieldErrors(sub => ({ title: requiredError(title, 'Summary', sub) }));
   const placeholder = ct?.id === 'health' ? 'e.g. A1C improved to 6.8' : ct?.id === 'location' ? 'e.g. Moved to Sunrise Assisted Living' : ct?.id === 'medication' ? 'e.g. Started Lisinopril 10mg' : 'e.g. Notable update…';
   return (
     <div style={{ position: 'fixed', inset: 0, zIndex: 200, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' }}>
       <div onClick={onClose} style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.4)' }} />
-      <div style={{ position: 'relative', background: '#fff', borderRadius: '20px 20px 0 0', padding: '24px 20px 40px', maxHeight: '90vh', overflowY: 'auto' }}>
+      <div style={{ position: 'relative', background: '#fff', borderRadius: '20px 20px 0 0', padding: '24px 20px 0', maxHeight: '90vh', overflowY: 'auto' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
           <p style={{ fontFamily: serif, fontSize: 18, fontWeight: 700, color: C.text }}>Log a change</p>
           <button onClick={onClose} style={{ background: 'none', border: 'none', cursor: 'pointer', color: C.muted }}><X size={20} /></button>
@@ -2309,16 +2349,17 @@ function MobileCareChangeSheet({ recipientId, onClose, onAdd }) {
         </div>
         {ct && <p style={{ fontSize: 12, color: C.mutedLight, fontFamily: sans, marginBottom: 18 }}>{ct.hint}</p>}
         <p style={{ fontSize: 11, fontWeight: 700, color: C.mutedLight, letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 8, fontFamily: sans }}>Summary</p>
-        <input value={title} onChange={e => setTitle(e.target.value)} placeholder={placeholder} style={{ ...inpStyle, marginBottom: 16 }} />
+        <input value={title} onChange={e => setTitle(e.target.value)} placeholder={placeholder} style={{ ...inpStyle, ...errBorder(chgErrors.title) }} />
+        <FieldError msg={chgErrors.title} />
+        <div style={{ height: 16 }} />
         <p style={{ fontSize: 11, fontWeight: 700, color: C.mutedLight, letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 8, fontFamily: sans }}>Date</p>
         <input type="date" value={date} onChange={e => setDate(e.target.value)} style={{ ...inpStyle, marginBottom: 16, fontSize: 13 }} />
         <p style={{ fontSize: 11, fontWeight: 700, color: C.mutedLight, letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 8, fontFamily: sans }}>Details (optional)</p>
         <textarea value={details} onChange={e => setDetails(e.target.value)} placeholder="Any additional context…" rows={3} style={{ ...inpStyle, resize: 'none', lineHeight: 1.6, marginBottom: 20 }} />
-        <button onClick={() => { if (!title.trim()) return; onAdd({ recipientId, type, title: title.trim(), details: details.trim(), date, createdAt: new Date().toISOString() }); onClose(); }}
-          disabled={!title.trim()}
-          style={{ width: '100%', background: title.trim() ? `linear-gradient(135deg, ${C.rose}, ${C.roseDark})` : C.border, color: '#fff', border: 'none', borderRadius: 14, padding: '14px 0', fontSize: 15, fontWeight: 700, fontFamily: sans, cursor: title.trim() ? 'pointer' : 'default' }}>
+        <SheetFooter padBottom={40}><button onClick={() => { if (!checkChg()) return; onAdd({ recipientId, type, title: title.trim(), details: details.trim(), date, createdAt: new Date().toISOString() }); onClose(); }}
+          style={{ width: '100%', background: `linear-gradient(135deg, ${C.rose}, ${C.roseDark})`, color: '#fff', border: 'none', borderRadius: 14, padding: '14px 0', fontSize: 15, fontWeight: 700, fontFamily: sans, cursor: 'pointer' }}>
           Save change
-        </button>
+        </button></SheetFooter>
       </div>
     </div>
   );
@@ -2456,6 +2497,7 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, doctors, onAddDoctor,
     : "linear-gradient(148deg, #d8e4f2 0%, #d4d8f0 100%)";
 
   function save(updates) {
+    setEditTried(false);
     const updated = { ...data, ...updates };
     setData(updated);
     onUpdate && onUpdate(updated);
@@ -2467,8 +2509,26 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, doctors, onAddDoctor,
   }
 
   function startEdit(section, initial) {
+    setEditTried(false);
     setEditSection(section);
     setBuf(initial);
+  }
+
+  // ── Inline edit validation ──────────────────────────────────────────────────
+  const [editTried, setEditTried] = useState(false);
+  const headerErrors = sub => ({
+    name:  requiredError(buf.name ?? data.name, 'Full name', sub),
+    email: emailError(buf.email ?? data.email, sub),
+    phone: phoneError(buf.phone ?? data.phone, sub),
+  });
+  const numberErrors = (sub, n = {}) => ({
+    label:  requiredError(buf.label ?? n.label, 'Label', sub),
+    number: firstError(requiredError(buf.number ?? n.number, 'Phone number', sub), phoneError(buf.number ?? n.number, sub)),
+  });
+  // Reveal errors and report whether the inline form is valid
+  function tryInline(errorsFn) {
+    setEditTried(true);
+    return !Object.values(errorsFn(true)).some(Boolean);
   }
 
   function handlePhoto(e) {
@@ -2624,7 +2684,7 @@ Respond with ONLY a valid JSON array. No markdown fences, no other text.`;
 
           {editSection === "basic" ? (
             <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 6 }}>
-              <EditInput value={buf.name ?? data.name} onChange={v => setBuf(b => ({ ...b, name: v }))} placeholder="Full name" />
+              <EditInput value={buf.name ?? data.name} onChange={v => setBuf(b => ({ ...b, name: v }))} placeholder="Full name" error={headerErrors(editTried).name} />
               <div>
                 <p style={{ fontSize: 11, color: C.muted, fontFamily: sans, marginBottom: 3 }}>Date of birth</p>
                 <input type="date" value={buf.birthdate ?? data.birthdate ?? ''} onChange={e => setBuf(b => ({ ...b, birthdate: e.target.value }))} max={todayStr()} style={{ width: "100%", background: "#f7f5f2", border: `1px solid ${C.border}`, borderRadius: 10, padding: "8px 12px", fontSize: 13, fontFamily: sans, color: C.text, outline: "none", boxSizing: "border-box" }} />
@@ -2633,8 +2693,8 @@ Respond with ONLY a valid JSON array. No markdown fences, no other text.`;
                 <EditInput value={buf.nickname ?? data.nickname} onChange={v => setBuf(b => ({ ...b, nickname: v }))} placeholder="Nickname" />
                 <EditInput value={buf.relationship ?? data.relationship} onChange={v => setBuf(b => ({ ...b, relationship: v }))} placeholder="Relationship" />
               </div>
-              <EditInput value={buf.email ?? data.email} onChange={v => setBuf(b => ({ ...b, email: v }))} placeholder="Email" />
-              <EditInput value={buf.phone ?? data.phone} onChange={v => setBuf(b => ({ ...b, phone: v }))} placeholder="Phone" />
+              <EditInput type="email" value={buf.email ?? data.email} onChange={v => setBuf(b => ({ ...b, email: v }))} placeholder="Email" error={headerErrors(editTried).email} />
+              <EditInput type="tel" value={buf.phone ?? data.phone} onChange={v => setBuf(b => ({ ...b, phone: v }))} placeholder="Phone" error={headerErrors(editTried).phone} />
               <div>
                 <p style={{ fontSize: 11, color: C.muted, fontFamily: sans, marginBottom: 4 }}>Address</p>
                 <PlacesInput value={buf.address ?? data.address ?? ''} onChange={v => setBuf(b => ({ ...b, address: v }))} placeholder="Home / facility address" style={{ width: "100%", background: "#f7f5f2", border: `1px solid ${C.border}`, borderRadius: 10, padding: "8px 12px", fontSize: 13, fontFamily: sans, color: C.text, outline: "none", boxSizing: "border-box" }} />
@@ -2654,7 +2714,7 @@ Respond with ONLY a valid JSON array. No markdown fences, no other text.`;
                   })}
                 </div>
               </div>
-              <SaveCancelRow col={col} onSave={() => save(buf)} onCancel={() => setEditSection(null)} />
+              <SaveCancelRow col={col} onSave={() => { if (tryInline(headerErrors)) save(buf); }} onCancel={() => setEditSection(null)} />
             </div>
           ) : (
             <div style={{ flex: 1 }}>
@@ -2800,7 +2860,7 @@ Respond with ONLY a valid JSON array. No markdown fences, no other text.`;
             {showWeeklyCareSetup && (
               <div style={{ position: "fixed", inset: 0, zIndex: 200, display: "flex", flexDirection: "column", justifyContent: "flex-end" }}>
                 <div style={{ position: "absolute", inset: 0, background: "rgba(38,32,26,0.45)" }} onClick={() => setShowWeeklyCareSetup(false)} />
-                <div style={{ position: "relative", background: C.card, borderRadius: "22px 22px 0 0", padding: "24px 20px 44px", zIndex: 1, maxHeight: "80vh", overflowY: "auto" }}>
+                <div style={{ position: "relative", background: C.card, borderRadius: "22px 22px 0 0", padding: "24px 20px 0", zIndex: 1, maxHeight: "80vh", overflowY: "auto" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
                     <h3 style={{ fontSize: 18, fontWeight: 600, fontFamily: serif, color: C.text }}>Weekly Care Checklist</h3>
                     <button onClick={() => setShowWeeklyCareSetup(false)} style={{ background: "none", border: "none", cursor: "pointer", padding: 4 }}><X size={18} color={C.muted} /></button>
@@ -2832,9 +2892,9 @@ Respond with ONLY a valid JSON array. No markdown fences, no other text.`;
                     <input value={weeklyCareCustom} onChange={e => setWeeklyCareCustom(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && weeklyCareCustom.trim()) { setWeeklyCareSelection(prev => [...prev, weeklyCareCustom.trim()]); setWeeklyCareCustom(''); } }} placeholder="Add your own…" style={{ flex: 1, background: "#f7f5f2", border: `1px solid ${C.border}`, borderRadius: 10, padding: "9px 12px", fontSize: 13, fontFamily: sans, color: C.text, outline: "none" }} />
                     <button onClick={() => { if (weeklyCareCustom.trim()) { setWeeklyCareSelection(prev => [...prev, weeklyCareCustom.trim()]); setWeeklyCareCustom(''); } }} style={{ background: col + "22", border: "none", borderRadius: 10, padding: "0 14px", color: col, fontFamily: sans, fontWeight: 700, fontSize: 13, cursor: "pointer" }}>Add</button>
                   </div>
-                  <button onClick={() => { save({ weeklyCareTasks: weeklyCareSelection.filter(Boolean) }); setShowWeeklyCareSetup(false); }} disabled={weeklyCareSelection.length === 0} style={{ width: "100%", background: weeklyCareSelection.length === 0 ? C.border : `linear-gradient(135deg, ${col}, ${col}cc)`, color: "white", border: "none", borderRadius: 14, padding: "14px 0", fontSize: 15, fontWeight: 700, fontFamily: sans, cursor: weeklyCareSelection.length === 0 ? "default" : "pointer" }}>
+                  <SheetFooter><button onClick={() => { save({ weeklyCareTasks: weeklyCareSelection.filter(Boolean) }); setShowWeeklyCareSetup(false); }} disabled={weeklyCareSelection.length === 0} style={{ width: "100%", background: weeklyCareSelection.length === 0 ? C.border : `linear-gradient(135deg, ${col}, ${col}cc)`, color: "white", border: "none", borderRadius: 14, padding: "14px 0", fontSize: 15, fontWeight: 700, fontFamily: sans, cursor: weeklyCareSelection.length === 0 ? "default" : "pointer" }}>
                     Save checklist ({weeklyCareSelection.length} task{weeklyCareSelection.length !== 1 ? 's' : ''})
-                  </button>
+                  </button></SheetFooter>
                 </div>
               </div>
             )}
@@ -2939,7 +2999,7 @@ Respond with ONLY a valid JSON array. No markdown fences, no other text.`;
             {scheduleSheet && (
               <div style={{ position: "fixed", inset: 0, zIndex: 200, display: "flex", flexDirection: "column", justifyContent: "flex-end" }}>
                 <div style={{ position: "absolute", inset: 0, background: "rgba(38,32,26,0.45)" }} onClick={() => setScheduleSheet(null)} />
-                <div style={{ position: "relative", background: C.card, borderRadius: "22px 22px 0 0", padding: "24px 20px 40px", zIndex: 1 }}>
+                <div style={{ position: "relative", background: C.card, borderRadius: "22px 22px 0 0", padding: "24px 20px 0", zIndex: 1, maxHeight: "90vh", overflowY: "auto" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
                     <h3 style={{ fontSize: 18, fontWeight: 600, fontFamily: serif, color: C.text }}>Reminder for {scheduleSheet.medName}</h3>
                     <button onClick={() => setScheduleSheet(null)} style={{ background: "none", border: "none", cursor: "pointer", padding: 4 }}><X size={18} color={C.muted} /></button>
@@ -2973,7 +3033,7 @@ Respond with ONLY a valid JSON array. No markdown fences, no other text.`;
                     </button>
                   )}
 
-                  <div style={{ display: "flex", gap: 10, marginTop: 8 }}>
+                  <SheetFooter padBottom={40}>
                     <button
                       onClick={async () => {
                         const validTimes = schedBuf.times.map(t => {
@@ -3002,7 +3062,7 @@ Respond with ONLY a valid JSON array. No markdown fences, no other text.`;
                         Remove
                       </button>
                     )}
-                  </div>
+                  </SheetFooter>
                 </div>
               </div>
             )}
@@ -3289,20 +3349,20 @@ Respond with ONLY a valid JSON array. No markdown fences, no other text.`;
                     ))}
                     {data.importantNumbers.map((n, i) => editSection === "editNumber" + i && (
                       <div key={"edit" + i} style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 7, borderTop: `1px solid ${C.bg}`, paddingTop: 12 }}>
-                        <EditInput value={buf.label ?? n.label} onChange={v => setBuf(b => ({ ...b, label: v }))} placeholder="Label" />
-                        <EditInput value={buf.number ?? n.number} onChange={v => setBuf(b => ({ ...b, number: v }))} placeholder="Number" />
+                        <EditInput value={buf.label ?? n.label} onChange={v => setBuf(b => ({ ...b, label: v }))} placeholder="Label" error={numberErrors(editTried, n).label} />
+                        <EditInput type="tel" value={buf.number ?? n.number} onChange={v => setBuf(b => ({ ...b, number: v }))} placeholder="Number" error={numberErrors(editTried, n).number} />
                         <SaveCancelRow col={col}
-                          onSave={() => { const nums = [...data.importantNumbers]; nums[i] = { label: buf.label ?? n.label, number: buf.number ?? n.number }; save({ importantNumbers: nums }); }}
+                          onSave={() => { if (!tryInline(sub => numberErrors(sub, n))) return; const nums = [...data.importantNumbers]; nums[i] = { label: buf.label ?? n.label, number: buf.number ?? n.number }; save({ importantNumbers: nums }); }}
                           onCancel={() => setEditSection(null)} />
                       </div>
                     ))}
                   </div>
                   {editSection === "addNumber" ? (
                     <div style={{ display: "flex", flexDirection: "column", gap: 7, borderTop: `1px solid ${C.bg}`, paddingTop: 12 }}>
-                      <EditInput value={buf.label || ""} onChange={v => setBuf(b => ({ ...b, label: v }))} placeholder="Label (e.g. Dr. Kim's office)" />
-                      <EditInput value={buf.number || ""} onChange={v => setBuf(b => ({ ...b, number: v }))} placeholder="Phone number" />
+                      <EditInput value={buf.label || ""} onChange={v => setBuf(b => ({ ...b, label: v }))} placeholder="Label (e.g. Dr. Kim's office)" error={numberErrors(editTried).label} />
+                      <EditInput type="tel" value={buf.number || ""} onChange={v => setBuf(b => ({ ...b, number: v }))} placeholder="Phone number" error={numberErrors(editTried).number} />
                       <SaveCancelRow col={col}
-                        onSave={() => { if (buf.label?.trim()) save({ importantNumbers: [...data.importantNumbers, { label: buf.label, number: buf.number }] }); else setEditSection(null); }}
+                        onSave={() => { if (tryInline(sub => numberErrors(sub))) save({ importantNumbers: [...data.importantNumbers, { label: buf.label.trim(), number: buf.number.trim() }] }); }}
                         onCancel={() => setEditSection(null)} />
                     </div>
                   ) : (
@@ -3552,7 +3612,7 @@ function AddEventScreen({ onBack, onSave, recipients, reminderMethods = ['email'
   }
 
   function handleSave() {
-    if (!date) return;
+    if (!checkDate()) return;
     const appt = {
       id: Date.now(),
       title: title.trim() || type || "Appointment",
@@ -3568,7 +3628,7 @@ function AddEventScreen({ onBack, onSave, recipients, reminderMethods = ['email'
     onSave([appt]);
   }
 
-  const canSave = !!date;
+  const { errors: dateErrors, check: checkDate } = useFieldErrors(sub => ({ date: requiredError(date, 'Date', sub) }));
 
   // Wheelchair note for selected recipient
   const selRecip = recipients.find(r => r.id === recipientId);
@@ -3585,7 +3645,7 @@ function AddEventScreen({ onBack, onSave, recipients, reminderMethods = ['email'
       <div style={{ background: GRAD, padding: "16px 18px 14px", display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: `1px solid ${C.border}`, flexShrink: 0 }}>
         <button onClick={onBack} style={{ background: "none", border: "none", cursor: "pointer", color: C.rose, fontFamily: sans, fontSize: 14, fontWeight: 600, padding: 0 }}>Cancel</button>
         <span style={{ fontSize: 16, fontWeight: 700, color: C.text, fontFamily: serif }}>New Event</span>
-        <button onClick={handleSave} disabled={!canSave} style={{ background: canSave ? C.roseDark : C.border, border: "none", borderRadius: 12, padding: "7px 16px", color: "white", fontFamily: sans, fontSize: 13, fontWeight: 700, cursor: canSave ? "pointer" : "default", transition: "background 0.2s" }}>Save</button>
+        <button onClick={handleSave} style={{ background: C.roseDark, border: "none", borderRadius: 12, padding: "7px 16px", color: "white", fontFamily: sans, fontSize: 13, fontWeight: 700, cursor: "pointer" }}>Save</button>
       </div>
 
       <div style={{ flex: 1, overflowY: "auto", padding: "22px 18px 48px" }}>
@@ -3653,7 +3713,8 @@ function AddEventScreen({ onBack, onSave, recipients, reminderMethods = ['email'
         <div style={{ marginBottom: 24 }}>
           {fieldLabel("Date & Time")}
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-            <input type="date" value={date} onChange={e => setDate(e.target.value)} style={{ ...inputStyle, fontSize: 13 }} />
+            <input type="date" value={date} onChange={e => setDate(e.target.value)} style={{ ...inputStyle, fontSize: 13, ...errBorder(dateErrors.date) }} />
+            <FieldError msg={dateErrors.date} />
             <div style={{ display: "flex", gap: 6 }}>
               <select value={t24ToH(time24)} onChange={e => setTime24(hmpTo24(e.target.value, t24ToM(time24), t24ToP(time24)))} style={{ flex: 1, background: "#f7f5f2", border: `1px solid ${C.border}`, borderRadius: 12, padding: "12px 6px", fontSize: 14, fontFamily: sans, color: C.text, outline: "none" }}>
                 {['1','2','3','4','5','6','7','8','9','10','11','12'].map(h => <option key={h} value={h}>{h}</option>)}
@@ -4106,13 +4167,21 @@ function ListTab({ logistics, onUpdateLogistic, onAddLogistic, doctors, onAddDoc
   const [editingId, setEditingId] = useState(null);
   const [editBuf, setEditBuf]     = useState({ title: '', note: '', recipientId: null });
 
+  const [editTried, setEditTried] = useState(false);
+  const editTitleErr = requiredError(editBuf.title, 'Title', editTried);
+  const [addTried, setAddTried] = useState(false);
+  const newItemErr = requiredError(newItem, 'Item', addTried);
+
   function startEdit(item) {
+    setEditTried(false);
     setEditingId(item.id);
     setEditBuf({ title: item.title || '', note: item.note || '', recipientId: item.recipientId ?? null });
   }
   function cancelEdit() { setEditingId(null); }
   function saveEdit(id) {
+    setEditTried(true);
     if (!editBuf.title.trim()) return;
+    setEditTried(false);
     onUpdateLogistic(id, { title: editBuf.title.trim(), note: editBuf.note.trim(), recipientId: editBuf.recipientId ?? null });
     setEditingId(null);
   }
@@ -4124,11 +4193,15 @@ function ListTab({ logistics, onUpdateLogistic, onAddLogistic, doctors, onAddDoc
   // removingDr: { id, phase: 'show' | 'collapse' }
   const [removingDr, setRemovingDr]   = useState(null);
 
-  function openAddDr()   { setDoctorBuf(BLANK_DR); setDoctorModal("add"); }
-  function openEditDr(d) { setDoctorBuf({ name: d.name||"", specialty: d.specialty||"", practiceName: d.practiceName||"", phone: d.phone||"", address: d.address||"", notes: d.notes||"", recipientId: d.recipientId||"" }); setDoctorModal(d); }
+  const { errors: drErrors, check: checkDr, reset: resetDrErrors } = useFieldErrors(sub => ({
+    name:  requiredError(doctorBuf.name, 'Name', sub),
+    phone: phoneError(doctorBuf.phone, sub),
+  }));
+  function openAddDr()   { resetDrErrors(); setDoctorBuf(BLANK_DR); setDoctorModal("add"); }
+  function openEditDr(d) { resetDrErrors(); setDoctorBuf({ name: d.name||"", specialty: d.specialty||"", practiceName: d.practiceName||"", phone: d.phone||"", address: d.address||"", notes: d.notes||"", recipientId: d.recipientId||"" }); setDoctorModal(d); }
   function closeDrModal() { setDoctorModal(null); }
   function saveDrModal() {
-    if (!doctorBuf.name.trim()) return;
+    if (!checkDr()) return;
     if (doctorModal === "add") onAddDoctor?.({ ...doctorBuf, name: doctorBuf.name.trim() });
     else onUpdateDoctor?.(doctorModal.id, { ...doctorBuf, name: doctorBuf.name.trim() });
     closeDrModal();
@@ -4291,8 +4364,9 @@ function ListTab({ logistics, onUpdateLogistic, onAddLogistic, doctors, onAddDoc
                         value={editBuf.title}
                         onChange={e => setEditBuf(b => ({ ...b, title: e.target.value }))}
                         onKeyDown={e => { if (e.key === 'Enter') saveEdit(item.id); if (e.key === 'Escape') cancelEdit(); }}
-                        style={{ width: "100%", border: "none", borderBottom: `1px solid ${C.border}`, outline: "none", fontSize: 13, fontWeight: 600, color: C.text, background: "none", fontFamily: sans, marginBottom: 8, paddingBottom: 4 }}
+                        style={{ width: "100%", border: "none", borderBottom: `1px solid ${editTitleErr ? ERROR_RED : C.border}`, outline: "none", fontSize: 13, fontWeight: 600, color: C.text, background: "none", fontFamily: sans, marginBottom: editTitleErr ? 0 : 8, paddingBottom: 4 }}
                       />
+                      {editTitleErr && <FieldError msg={editTitleErr} style={{ marginBottom: 8 }} />}
                       <input
                         value={editBuf.note}
                         onChange={e => setEditBuf(b => ({ ...b, note: e.target.value }))}
@@ -4339,7 +4413,8 @@ function ListTab({ logistics, onUpdateLogistic, onAddLogistic, doctors, onAddDoc
             {/* Add item */}
             {adding ? (
               <div style={{ background: C.card, borderRadius: 18, padding: "14px 16px", border: `1.5px solid ${C.rose}40`, boxShadow: CARD_SHADOW, marginTop: 8 }}>
-                <input value={newItem} onChange={e => setNewItem(e.target.value)} placeholder="New item..." autoFocus style={{ width: "100%", border: "none", outline: "none", fontSize: 13, color: C.text, background: "none", fontFamily: sans, marginBottom: 10 }} />
+                <input value={newItem} onChange={e => setNewItem(e.target.value)} placeholder="New item..." autoFocus style={{ width: "100%", border: "none", borderBottom: newItemErr ? `1px solid ${ERROR_RED}` : "none", outline: "none", fontSize: 13, color: C.text, background: "none", fontFamily: sans, marginBottom: newItemErr ? 0 : 10 }} />
+                {newItemErr && <FieldError msg={newItemErr} style={{ marginBottom: 10 }} />}
                 {recipients.length > 0 && (
                   <select value={newItemRecipId ?? ""} onChange={e => setNewItemRecipId(e.target.value ? e.target.value : null)}
                     style={{ width: "100%", border: `1px solid ${C.border}`, borderRadius: 8, padding: "6px 10px", fontSize: 12, color: newItemRecipId ? C.text : C.mutedLight, background: C.bg, fontFamily: sans, marginBottom: 10, outline: "none" }}>
@@ -4348,8 +4423,8 @@ function ListTab({ logistics, onUpdateLogistic, onAddLogistic, doctors, onAddDoc
                   </select>
                 )}
                 <div style={{ display: "flex", gap: 8 }}>
-                  <button onClick={() => { if (newItem.trim()) { onAddLogistic({ id: Date.now(), title: newItem, completed: false, note: "", partnerLink: null, recipientId: newItemRecipId ?? null }); setNewItem(""); setNewItemRecipId(null); setAdding(false); } }} style={{ flex: 1, background: `linear-gradient(135deg, ${C.rose}, ${C.roseDark})`, color: "white", border: "none", borderRadius: 10, padding: "9px", fontWeight: 600, fontFamily: sans, cursor: "pointer", fontSize: 13 }}>Add</button>
-                  <button onClick={() => { setAdding(false); setNewItem(""); setNewItemRecipId(null); }} style={{ flex: 1, background: C.bg, color: C.muted, border: "none", borderRadius: 10, padding: "9px", fontWeight: 500, fontFamily: sans, cursor: "pointer", fontSize: 13 }}>Cancel</button>
+                  <button onClick={() => { setAddTried(true); if (newItem.trim()) { onAddLogistic({ id: Date.now(), title: newItem, completed: false, note: "", partnerLink: null, recipientId: newItemRecipId ?? null }); setNewItem(""); setNewItemRecipId(null); setAdding(false); setAddTried(false); } }} style={{ flex: 1, background: `linear-gradient(135deg, ${C.rose}, ${C.roseDark})`, color: "white", border: "none", borderRadius: 10, padding: "9px", fontWeight: 600, fontFamily: sans, cursor: "pointer", fontSize: 13 }}>Add</button>
+                  <button onClick={() => { setAdding(false); setNewItem(""); setNewItemRecipId(null); setAddTried(false); }} style={{ flex: 1, background: C.bg, color: C.muted, border: "none", borderRadius: 10, padding: "9px", fontWeight: 500, fontFamily: sans, cursor: "pointer", fontSize: 13 }}>Cancel</button>
                 </div>
               </div>
             ) : (
@@ -4479,7 +4554,7 @@ function ListTab({ logistics, onUpdateLogistic, onAddLogistic, doctors, onAddDoc
             {doctorModal && (
               <div style={{ position: "fixed", inset: 0, zIndex: 300, display: "flex", flexDirection: "column", justifyContent: "flex-end" }}>
                 <div style={{ position: "absolute", inset: 0, background: "rgba(38,32,26,0.45)" }} onClick={closeDrModal} />
-                <div style={{ position: "relative", background: C.card, borderRadius: "22px 22px 0 0", padding: "24px 20px 44px", zIndex: 1, maxHeight: "90vh", overflowY: "auto" }}>
+                <div style={{ position: "relative", background: C.card, borderRadius: "22px 22px 0 0", padding: "24px 20px 0", zIndex: 1, maxHeight: "90vh", overflowY: "auto" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
                     <p style={{ fontSize: 17, fontWeight: 700, color: C.text, fontFamily: serif }}>{doctorModal === "add" ? "Add a doctor" : "Edit doctor"}</p>
                     <button onClick={closeDrModal} style={{ background: "none", border: "none", cursor: "pointer", padding: 4 }}><X size={18} color={C.muted} /></button>
@@ -4499,8 +4574,10 @@ function ListTab({ logistics, onUpdateLogistic, onAddLogistic, doctors, onAddDoc
                         value={doctorBuf[key]}
                         onChange={e => setDoctorBuf(b => ({ ...b, [key]: e.target.value }))}
                         placeholder={placeholder}
-                        style={{ width: "100%", background: "#f7f5f2", border: `1px solid ${C.border}`, borderRadius: 12, padding: "11px 14px", fontSize: 14, fontFamily: sans, color: C.text, outline: "none", boxSizing: "border-box" }}
+                        type={key === "phone" ? "tel" : "text"}
+                        style={{ width: "100%", background: "#f7f5f2", border: `1px solid ${drErrors[key] ? ERROR_RED : C.border}`, borderRadius: 12, padding: "11px 14px", fontSize: 14, fontFamily: sans, color: C.text, outline: "none", boxSizing: "border-box" }}
                       />
+                      <FieldError msg={drErrors[key]} />
                     </div>
                   ))}
 
@@ -4522,12 +4599,12 @@ function ListTab({ logistics, onUpdateLogistic, onAddLogistic, doctors, onAddDoc
                     </div>
                   )}
 
-                  <div style={{ display: "flex", gap: 10 }}>
+                  <SheetFooter>
                     <button onClick={closeDrModal} style={{ flex: 1, background: C.bg, color: C.muted, border: `1px solid ${C.border}`, borderRadius: 14, padding: "12px 0", fontWeight: 600, fontFamily: sans, fontSize: 14, cursor: "pointer" }}>Cancel</button>
-                    <button onClick={saveDrModal} disabled={!doctorBuf.name.trim()} style={{ flex: 2, background: doctorBuf.name.trim() ? C.roseDark : C.border, color: "#fff", border: "none", borderRadius: 14, padding: "12px 0", fontWeight: 700, fontFamily: sans, fontSize: 14, cursor: doctorBuf.name.trim() ? "pointer" : "default", transition: "background 0.2s" }}>
+                    <button onClick={saveDrModal} style={{ flex: 2, background: C.roseDark, color: "#fff", border: "none", borderRadius: 14, padding: "12px 0", fontWeight: 700, fontFamily: sans, fontSize: 14, cursor: "pointer" }}>
                       {doctorModal === "add" ? "Add doctor" : "Save changes"}
                     </button>
-                  </div>
+                  </SheetFooter>
                 </div>
               </div>
             )}
@@ -4673,8 +4750,13 @@ function MobileResourceSheet({ initial, onClose, onSave }) {
   });
   function set(k, v) { setForm(f => ({ ...f, [k]: v })); }
 
+  const { errors: resErrors, check: checkRes } = useFieldErrors(sub => ({
+    title: requiredError(form.title, 'Title', sub),
+    url:   firstError(requiredError(form.url, 'URL', sub), urlError(form.url, sub)),
+  }));
+
   function handleSave() {
-    if (!form.title.trim() || !form.url.trim()) return;
+    if (!checkRes()) return;
     onSave({ ...form, url: normalizeUrl(form.url) });
     onClose();
   }
@@ -4682,7 +4764,7 @@ function MobileResourceSheet({ initial, onClose, onSave }) {
   return (
     <div style={{ position: "fixed", inset: 0, zIndex: 200, display: "flex", flexDirection: "column", justifyContent: "flex-end" }}>
       <div style={{ position: "absolute", inset: 0, background: "rgba(38,32,26,0.5)" }} onClick={onClose} />
-      <div style={{ position: "relative", background: C.card, borderRadius: "22px 22px 0 0", padding: "22px 18px 36px", zIndex: 1, maxHeight: "90vh", overflowY: "auto" }}>
+      <div style={{ position: "relative", background: C.card, borderRadius: "22px 22px 0 0", padding: "22px 18px 0", zIndex: 1, maxHeight: "90vh", overflowY: "auto" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
           <p style={{ fontSize: 18, fontWeight: 600, color: C.text, fontFamily: serif }}>{initial ? 'Edit link' : 'Add resource link'}</p>
           <button onClick={onClose} style={{ background: C.bg, border: "none", borderRadius: "50%", width: 32, height: 32, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
@@ -4701,8 +4783,9 @@ function MobileResourceSheet({ initial, onClose, onSave }) {
                 value={form[key]}
                 onChange={e => set(key, e.target.value)}
                 placeholder={placeholder}
-                style={{ width: "100%", border: `1.5px solid ${C.border}`, borderRadius: 12, padding: "10px 14px", fontSize: 14, color: C.text, fontFamily: sans, outline: "none", background: "#fff", boxSizing: "border-box" }}
+                style={{ width: "100%", border: `1.5px solid ${resErrors[key] ? ERROR_RED : C.border}`, borderRadius: 12, padding: "10px 14px", fontSize: 14, color: C.text, fontFamily: sans, outline: "none", background: "#fff", boxSizing: "border-box" }}
               />
+              <FieldError msg={resErrors[key]} />
             </div>
           ))}
           <div>
@@ -4728,10 +4811,10 @@ function MobileResourceSheet({ initial, onClose, onSave }) {
           </div>
         </div>
 
-        <button onClick={handleSave} disabled={!form.title.trim() || !form.url.trim()}
-          style={{ width: "100%", marginTop: 22, background: form.title.trim() && form.url.trim() ? `linear-gradient(135deg, ${C.rose}, #7a3a3a)` : C.border, border: "none", borderRadius: 16, padding: "14px 0", color: "#fff", fontSize: 15, fontWeight: 700, fontFamily: sans, cursor: form.title.trim() && form.url.trim() ? "pointer" : "default" }}>
+        <SheetFooter padX={18} padBottom={36}><button onClick={handleSave}
+          style={{ width: "100%", background: `linear-gradient(135deg, ${C.rose}, #7a3a3a)`, border: "none", borderRadius: 16, padding: "14px 0", color: "#fff", fontSize: 15, fontWeight: 700, fontFamily: sans, cursor: "pointer" }}>
           {initial ? 'Save changes' : 'Add link'}
-        </button>
+        </button></SheetFooter>
       </div>
     </div>
   );
@@ -4742,6 +4825,7 @@ function MobileShareSheet({ resource, recipients, onClose }) {
   const [method, setMethod]           = useState('sms');
   const [selRecip, setSelRecip]       = useState([]);
   const [customInput, setCustomInput] = useState('');
+  const [customErr, setCustomErr]     = useState('');
   const [customList, setCustomList]   = useState([]);
   const [sent, setSent]               = useState(false);
 
@@ -4752,7 +4836,11 @@ function MobileShareSheet({ resource, recipients, onClose }) {
   }
   function addCustom() {
     const val = customInput.trim();
-    if (!val || customList.find(c => c.contact === val)) { setCustomInput(''); return; }
+    if (!val) { setCustomErr(method === 'email' ? 'Enter an email address' : 'Enter a phone number'); return; }
+    const err = val.includes('@') ? emailError(val) : phoneError(val);
+    if (err) { setCustomErr(err); return; }
+    setCustomErr('');
+    if (customList.find(c => c.contact === val)) { setCustomInput(''); return; }
     const detectedMethod = isEmailAddr(val) ? 'email' : 'sms';
     setCustomList(p => [...p, { contact: val, method: detectedMethod }]);
     setCustomInput('');
@@ -4789,7 +4877,7 @@ function MobileShareSheet({ resource, recipients, onClose }) {
   return (
     <div style={{ position: "fixed", inset: 0, zIndex: 200, display: "flex", flexDirection: "column", justifyContent: "flex-end" }}>
       <div style={{ position: "absolute", inset: 0, background: "rgba(38,32,26,0.5)" }} onClick={onClose} />
-      <div style={{ position: "relative", background: C.card, borderRadius: "22px 22px 0 0", padding: "22px 18px 36px", zIndex: 1, maxHeight: "92vh", overflowY: "auto" }}>
+      <div style={{ position: "relative", background: C.card, borderRadius: "22px 22px 0 0", padding: "22px 18px 0", zIndex: 1, maxHeight: "92vh", overflowY: "auto" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 14 }}>
           <div>
             <p style={{ fontSize: 18, fontWeight: 600, color: C.text, fontFamily: serif, marginBottom: 2 }}>Share link</p>
@@ -4842,16 +4930,17 @@ function MobileShareSheet({ resource, recipients, onClose }) {
           <div style={{ display: "flex", gap: 8 }}>
             <input
               value={customInput}
-              onChange={e => setCustomInput(e.target.value)}
+              onChange={e => { setCustomInput(e.target.value); setCustomErr(''); }}
               onKeyDown={e => { if (e.key === "Enter") addCustom(); }}
               placeholder={method === 'sms' ? 'Phone number' : 'Email address'}
-              style={{ flex: 1, border: `1.5px solid ${C.border}`, borderRadius: 12, padding: "9px 12px", fontSize: 14, color: C.text, fontFamily: sans, outline: "none", background: "#fff" }}
+              style={{ flex: 1, border: `1.5px solid ${customErr ? ERROR_RED : C.border}`, borderRadius: 12, padding: "9px 12px", fontSize: 14, color: C.text, fontFamily: sans, outline: "none", background: "#fff" }}
             />
-            <button onClick={addCustom} disabled={!customInput.trim()}
-              style={{ background: customInput.trim() ? C.rose : C.border, color: "#fff", border: "none", borderRadius: 12, padding: "9px 14px", fontWeight: 700, fontFamily: sans, cursor: customInput.trim() ? "pointer" : "default", fontSize: 13, flexShrink: 0 }}>
+            <button onClick={addCustom}
+              style={{ background: C.rose, color: "#fff", border: "none", borderRadius: 12, padding: "9px 14px", fontWeight: 700, fontFamily: sans, cursor: "pointer", fontSize: 13, flexShrink: 0 }}>
               Add
             </button>
           </div>
+          <FieldError msg={customErr} />
           {customList.length > 0 && (
             <div style={{ display: "flex", flexWrap: "wrap", gap: 7, marginTop: 10 }}>
               {customList.map(({ contact, method: m }) => (
@@ -4867,8 +4956,8 @@ function MobileShareSheet({ resource, recipients, onClose }) {
           )}
         </div>
 
-        {sent ? (
-          <div style={{ textAlign: "center", padding: "14px 0", fontSize: 15, fontWeight: 700, color: "#4a8a5a", fontFamily: sans }}>
+        <SheetFooter padX={18} padBottom={36}>{sent ? (
+          <div style={{ flex: 1, textAlign: "center", padding: "14px 0", fontSize: 15, fontWeight: 700, color: "#4a8a5a", fontFamily: sans }}>
             ✓ Opened in your {method === 'email' ? 'email app' : 'messages app'}
           </div>
         ) : (
@@ -4876,7 +4965,7 @@ function MobileShareSheet({ resource, recipients, onClose }) {
             style={{ width: "100%", background: hasTargets ? `linear-gradient(135deg, ${C.rose}, #7a3a3a)` : C.border, border: "none", borderRadius: 16, padding: "14px 0", color: "#fff", fontSize: 15, fontWeight: 700, fontFamily: sans, cursor: hasTargets ? "pointer" : "default" }}>
             Share link
           </button>
-        )}
+        )}</SheetFooter>
       </div>
     </div>
   );
@@ -5377,13 +5466,19 @@ function CareTab({ recipients, onSelect, onAdd, onDelete }) {
   const [form, setForm]       = useState(BLANK_CT);
   const [saving, setSaving]   = useState(false);
 
+  const { errors: addErrors, check: checkAdd, reset: resetAddErrors } = useFieldErrors(sub => ({
+    name:      requiredError(form.name, 'Full name', sub),
+    birthdate: requiredError(form.birthdate, 'Date of birth', sub),
+    address:   requiredError(form.address, 'Address', sub),
+  }));
   async function handleAdd() {
-    if (!form.name.trim() || !form.birthdate || !form.address.trim()) return;
+    if (!checkAdd()) return;
     setSaving(true);
     await onAdd({ ...form });
     setSaving(false);
     setShowAdd(false);
     setForm(BLANK_CT);
+    resetAddErrors();
   }
 
   return (
@@ -5431,16 +5526,16 @@ function CareTab({ recipients, onSelect, onAdd, onDelete }) {
       {showAdd && (
         <div style={{ position:"fixed", inset:0, zIndex:100, display:"flex", flexDirection:"column", justifyContent:"flex-end" }}>
           <div style={{ position:"absolute", inset:0, background:"rgba(38,32,26,0.45)" }} onClick={() => setShowAdd(false)}/>
-          <div style={{ position:"relative", background:C.card, borderRadius:"22px 22px 0 0", padding:"24px 20px 36px", zIndex:1, maxHeight:"85vh", overflowY:"auto" }}>
+          <div style={{ position:"relative", background:C.card, borderRadius:"22px 22px 0 0", padding:"24px 20px 0", zIndex:1, maxHeight:"85vh", overflowY:"auto" }}>
             <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:20 }}>
               <h3 style={{ fontSize:20, fontWeight:600, fontFamily:serif, color:C.text }}>Add Care Recipient</h3>
               <button onClick={() => setShowAdd(false)} style={{ background:"none", border:"none", cursor:"pointer", padding:4 }}><X size={20} color={C.muted}/></button>
             </div>
             <div style={{ display:"flex", flexDirection:"column", gap:10 }}>
-              <EditInput value={form.name} onChange={v => setForm(f=>({...f,name:v}))} placeholder="Full name *"/>
+              <EditInput value={form.name} onChange={v => setForm(f=>({...f,name:v}))} placeholder="Full name *" error={addErrors.name}/>
               <div>
                 <p style={{ fontSize:11, color:C.muted, fontFamily:sans, marginBottom:4 }}>Date of birth *</p>
-                <input type="date" value={form.birthdate} onChange={e => setForm(f=>({...f,birthdate:e.target.value}))} max={todayStr()} style={{ width:"100%", background:"#f7f5f2", border:`1px solid ${C.border}`, borderRadius:10, padding:"8px 12px", fontSize:13, fontFamily:sans, color:C.text, outline:"none", boxSizing:"border-box" }}/>
+                <input type="date" value={form.birthdate} onChange={e => setForm(f=>({...f,birthdate:e.target.value}))} max={todayStr()} style={{ width:"100%", background:"#f7f5f2", border:`1px solid ${C.border}`, borderRadius:10, padding:"8px 12px", fontSize:13, fontFamily:sans, color:C.text, outline:"none", boxSizing:"border-box", ...errBorder(addErrors.birthdate) }}/><FieldError msg={addErrors.birthdate}/>
               </div>
               <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:8 }}>
                 <EditInput value={form.nickname} onChange={v => setForm(f=>({...f,nickname:v}))} placeholder="Nickname"/>
@@ -5448,7 +5543,7 @@ function CareTab({ recipients, onSelect, onAdd, onDelete }) {
               </div>
               <div>
                 <p style={{ fontSize:11, color:C.muted, fontFamily:sans, marginBottom:4 }}>Home / facility address *</p>
-                <PlacesInput value={form.address} onChange={v => setForm(f=>({...f,address:v}))} placeholder="Start typing an address…" style={{ width:"100%", background:"#f7f5f2", border:`1px solid ${C.border}`, borderRadius:10, padding:"8px 12px", fontSize:13, fontFamily:sans, color:C.text, outline:"none", boxSizing:"border-box" }}/>
+                <PlacesInput value={form.address} onChange={v => setForm(f=>({...f,address:v}))} placeholder="Start typing an address…" style={{ width:"100%", background:"#f7f5f2", border:`1px solid ${C.border}`, borderRadius:10, padding:"8px 12px", fontSize:13, fontFamily:sans, color:C.text, outline:"none", boxSizing:"border-box", ...errBorder(addErrors.address) }}/><FieldError msg={addErrors.address}/>
               </div>
               <div>
                 <p style={{ fontSize:11, color:C.muted, fontFamily:sans, marginBottom:6 }}>Is {form.name.trim() || "this person"} at a care facility?</p>
@@ -5482,14 +5577,14 @@ function CareTab({ recipients, onSelect, onAdd, onDelete }) {
                 </div>
               </div>
             </div>
-            <div style={{ display:"flex", gap:10, marginTop:20 }}>
-              {(() => { const dis = saving || !form.name.trim() || !form.birthdate || !form.address.trim(); return (
+            <SheetFooter padBottom={36}>
+              {(() => { const dis = saving; return (
               <button onClick={handleAdd} disabled={dis} style={{ flex:1, background: dis ? C.border : `linear-gradient(135deg,${C.rose},${C.roseDark})`, color:"white", border:"none", borderRadius:14, padding:"13px 0", fontSize:14, fontWeight:600, fontFamily:sans, cursor: dis ? "default" : "pointer" }}>
                 {saving ? "Saving…" : "Add recipient"}
               </button>
               ); })()}
               <button onClick={() => setShowAdd(false)} style={{ flex:1, background:C.bg, color:C.muted, border:"none", borderRadius:14, padding:"13px 0", fontSize:14, fontWeight:600, fontFamily:sans, cursor:"pointer" }}>Cancel</button>
-            </div>
+            </SheetFooter>
           </div>
         </div>
       )}
