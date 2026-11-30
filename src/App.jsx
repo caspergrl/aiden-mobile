@@ -2860,7 +2860,7 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doct
         </div>
 
         <div style={{ display: "flex", borderTop: "1px solid rgba(0,0,0,0.06)" }}>
-          {[{id:"overview",label:"Overview"},{id:"team",label:"Team"},{id:"guidance",label:"Guidance"},{id:"changes",label:"Changes"},{id:"notes",label:"Notes"},{id:"docs",label:"Docs"},{id:"resources",label:"Library"}].map(t => (
+          {[{id:"overview",label:"Overview"},{id:"team",label:"Team"},{id:"guidance",label:"Guidance"},{id:"changes",label:"Changes"},{id:"notes",label:"Notes"},{id:"docs",label:"Docs"}].map(t => (
             <button key={t.id} onClick={() => { setTab(t.id); setEditSection(null); }} style={{ flex: 1, padding: "11px 2px", background: "none", border: "none", fontWeight: tab === t.id ? 700 : 400, fontSize: 11, color: tab === t.id ? C.text : C.muted, fontFamily: sans, cursor: "pointer", borderBottom: tab === t.id ? `2px solid ${col}` : "2px solid transparent" }}>
               {t.label}
             </button>
@@ -3644,65 +3644,6 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doct
           </>
         )}
 
-        {/* ── LIBRARY (Resource Links) ──────────────────────────────────── */}
-        {tab === "resources" && (
-          <>
-            {resourceSheet && (
-              <MobileResourceSheet
-                initial={resourceSheet === "new" ? null : resourceSheet}
-                onClose={() => setResourceSheet(null)}
-                onSave={d => {
-                  if (resourceSheet === "new") onAddResource?.({ ...d, recipientId: r.id });
-                  else onUpdateResource?.(resourceSheet.id, d);
-                  setResourceSheet(null);
-                }}
-              />
-            )}
-
-            {myResources.length === 0 && (
-              <EmptyState size="sm" icon={BookMarked} title="No links yet"
-                body={`Save useful websites, articles or contacts for ${data.nickname || data.name.split(" ")[0]}.`}
-                actionLabel="Add a link" onAction={() => setResourceSheet("new")} />
-            )}
-
-            {myResources.map(res => {
-              const catColors = { Medical: "#4a7aaa", Legal: "#7a5aaa", 'Caregiver Support': C.rose, Financial: "#4a8a5a", Community: "#a07030", Other: "#7a7a8c" };
-              const catColor = catColors[res.category] || C.primary;
-              return (
-                <div key={res.id} style={{ background: C.card, borderRadius: 16, padding: "14px 16px", marginBottom: 10, boxShadow: CARD_SHADOW_SM }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10 }}>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      {res.category && (
-                        <span style={{ display: "inline-block", background: catColor + "16", color: catColor, borderRadius: 6, padding: "2px 7px", fontSize: 10, fontWeight: 700, fontFamily: sans, marginBottom: 4 }}>{res.category}</span>
-                      )}
-                      <p style={{ fontSize: 14, fontWeight: 600, color: C.text, fontFamily: sans, marginBottom: 2 }}>{res.title}</p>
-                      {res.description && <p style={{ fontSize: 12, color: C.muted, fontFamily: sans, marginBottom: 4 }}>{res.description}</p>}
-                      <a href={res.url} target="_blank" rel="noopener noreferrer"
-                        style={{ fontSize: 12, color: C.primary, fontFamily: sans, display: "flex", alignItems: "center", gap: 4, textDecoration: "none" }}>
-                        <ExternalLink size={11} /> {res.url.replace(/^https?:\/\//, '').split('/')[0]}
-                      </a>
-                    </div>
-                    <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
-                      <button onClick={() => setResourceSheet(res)}
-                        style={{ width: 32, height: 32, background: C.bgWarm, border: "none", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
-                        <Pencil size={13} color={C.muted} />
-                      </button>
-                      <button onClick={() => onDeleteResource?.(res.id)}
-                        style={{ width: 32, height: 32, background: C.bgWarm, border: "none", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
-                        <Trash2 size={13} color={C.mutedLight} />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-
-            <button onClick={() => setResourceSheet("new")}
-              style={{ width: "100%", border: `1.5px solid ${col}`, borderRadius: 18, padding: 14, background: "none", color: col, fontSize: 13, fontFamily: sans, fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 8, marginTop: 4 }}>
-              <Plus size={15} /> Add resource link
-            </button>
-          </>
-        )}
       </div>
     </div>
   );
