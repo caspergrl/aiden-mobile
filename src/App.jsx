@@ -3043,9 +3043,16 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doct
               ))}
               {editSection === "conditions" && (
                 <>
-                  <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-                    <EditInput value={buf.newItem || ""} onChange={v => setBuf(b => ({ ...b, newItem: v }))} placeholder="Add condition…" />
-                    <button onClick={() => { addItem("conditions", buf.newItem || ""); setBuf(b => ({ ...b, newItem: "" })); }} style={{ background: col + "22", border: "none", borderRadius: 10, padding: "0 12px", color: col, fontFamily: sans, fontWeight: 600, cursor: "pointer", flexShrink: 0 }}>Add</button>
+                  {/* Field and button share one outline so the button clearly belongs to it */}
+                  <div style={{ display: "flex", alignItems: "stretch", marginTop: 10, border: `1px solid ${C.border}`, borderRadius: 10, background: "#f7f5f2", overflow: "hidden" }}>
+                    <input value={buf.newItem || ""} onChange={e => setBuf(b => ({ ...b, newItem: e.target.value }))} aria-label="Condition to add"
+                      onKeyDown={e => { if (e.key === "Enter" && (buf.newItem || "").trim()) { addItem("conditions", buf.newItem); setBuf(b => ({ ...b, newItem: "" })); } }}
+                      placeholder="Type a condition, e.g. Diabetes" style={{ flex: 1, minWidth: 0, background: "transparent", border: "none", padding: "8px 12px", fontSize: 13, fontFamily: sans, color: C.text, outline: "none" }} />
+                    <button onClick={() => { addItem("conditions", buf.newItem || ""); setBuf(b => ({ ...b, newItem: "" })); }} disabled={!(buf.newItem || "").trim()}
+                      style={{ display: "flex", alignItems: "center", gap: 4, border: "none", borderLeft: `1px solid ${C.border}`, padding: "0 12px", fontSize: 12, fontWeight: 700, fontFamily: sans, whiteSpace: "nowrap",
+                        background: (buf.newItem || "").trim() ? col : "#efeae6", color: (buf.newItem || "").trim() ? "#fff" : C.mutedLight, cursor: (buf.newItem || "").trim() ? "pointer" : "default" }}>
+                      <Plus size={12} /> Add condition
+                    </button>
                   </div>
                   <SaveCancelRow col={col} onSave={() => setEditSection(null)} onCancel={() => { setData({ ...data }); setEditSection(null); }} />
                 </>
