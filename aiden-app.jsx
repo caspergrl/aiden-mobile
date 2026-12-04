@@ -454,24 +454,6 @@ function RecipientProfile({ r, onBack, doctors, appointments }) {
 
         {tab === "notes" && (
           <>
-            <div style={{ background: C.card, borderRadius: 18, padding: 16, marginBottom: 12, border: `1px solid ${C.border}` }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-                <SectionLabel>Important Phone Numbers</SectionLabel>
-                <button style={{ background: "none", border: "none", color, fontSize: 12, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 3, marginTop: -10 }}><Plus size={12} /> Add</button>
-              </div>
-              {r.importantNumbers.map((n, i) => (
-                <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderBottom: i < r.importantNumbers.length - 1 ? `1px solid ${C.bg}` : "none" }}>
-                  <div>
-                    <p style={{ fontSize: 14, fontWeight: 600, color: C.text }}>{n.label}</p>
-                    <p style={{ fontSize: 13, color: C.muted }}>{n.number}</p>
-                  </div>
-                  <button style={{ width: 36, height: 36, background: color + "18", border: "none", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
-                    <Phone size={14} color={color} />
-                  </button>
-                </div>
-              ))}
-            </div>
-
             <div style={{ background: C.card, borderRadius: 18, padding: 16, border: `1px solid ${C.border}` }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
                 <SectionLabel>Important Details</SectionLabel>
