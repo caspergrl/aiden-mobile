@@ -4,6 +4,7 @@ import {
   Plus, ChevronRight, ChevronLeft, Phone, Heart,
   CheckSquare, Square, Send, Clock, FileText,
   AlertCircle, Bell, Check, Info, ExternalLink,
+  Share2, Download, Copy, Calendar,
 } from "lucide-react";
 
 // ─── COLOR PALETTE (warm neutrals) ─────────────────────────────────────────────
@@ -453,24 +454,6 @@ function RecipientProfile({ r, onBack, doctors, appointments }) {
 
         {tab === "notes" && (
           <>
-            <div style={{ background: C.card, borderRadius: 18, padding: 16, marginBottom: 12, border: `1px solid ${C.border}` }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-                <SectionLabel>Important Phone Numbers</SectionLabel>
-                <button style={{ background: "none", border: "none", color, fontSize: 12, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 3, marginTop: -10 }}><Plus size={12} /> Add</button>
-              </div>
-              {r.importantNumbers.map((n, i) => (
-                <div key={i} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderBottom: i < r.importantNumbers.length - 1 ? `1px solid ${C.bg}` : "none" }}>
-                  <div>
-                    <p style={{ fontSize: 14, fontWeight: 600, color: C.text }}>{n.label}</p>
-                    <p style={{ fontSize: 13, color: C.muted }}>{n.number}</p>
-                  </div>
-                  <button style={{ width: 36, height: 36, background: color + "18", border: "none", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
-                    <Phone size={14} color={color} />
-                  </button>
-                </div>
-              ))}
-            </div>
-
             <div style={{ background: C.card, borderRadius: 18, padding: 16, border: `1px solid ${C.border}` }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
                 <SectionLabel>Important Details</SectionLabel>
@@ -485,12 +468,198 @@ function RecipientProfile({ r, onBack, doctors, appointments }) {
   );
 }
 
+// ─── CALENDAR SHARE HELPERS ────────────────────────────────────────────────────
+
+function todayISO() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+function addDaysISO(iso, n) {
+  const d = new Date(iso + 'T00:00:00'); d.setDate(d.getDate() + n);
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+function fmtDateLong(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('en-US', { weekday: 'short', month: 'long', day: 'numeric', year: 'numeric' });
+}
+function escICS(s) { return (s||'').replace(/\\/g,'\\\\').replace(/,/g,'\\,').replace(/;/g,'\\;').replace(/\n/g,'\\n'); }
+function toICSdt(dateStr, timeStr) {
+  const [y,mo,d] = dateStr.split('-').map(Number);
+  const m2 = (timeStr||'').match(/(\d+):(\d+)\s*(AM|PM)/i);
+  let h=10,mi=0;
+  if(m2){h=parseInt(m2[1]);mi=parseInt(m2[2]);if(m2[3].toUpperCase()==='PM'&&h!==12)h+=12;if(m2[3].toUpperCase()==='AM'&&h===12)h=0;}
+  return `${y}${String(mo).padStart(2,'0')}${String(d).padStart(2,'0')}T${String(h).padStart(2,'0')}${String(mi).padStart(2,'0')}00`;
+}
+function generateICSMobile(appts, recipients) {
+  const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2)}@aidencare.co`;
+  const events = appts.map(a => {
+    const r = recipients.find(rec => rec.id === a.recipientId);
+    const name = r ? (r.nickname || r.name.split(' ')[0]) : null;
+    const summary = name ? `${a.title} – ${name}` : a.title;
+    const dt = toICSdt(a.date, a.time);
+    const lines = ['BEGIN:VEVENT',`UID:${uid()}`,`DTSTART:${dt}`,`DTEND:${dt}`,`SUMMARY:${escICS(summary)}`];
+    if(a.location) lines.push(`LOCATION:${escICS(a.location)}`);
+    if(a.notes)    lines.push(`DESCRIPTION:${escICS(a.notes)}`);
+    lines.push('END:VEVENT');
+    return lines.join('\r\n');
+  });
+  return ['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Aiden Care//Aiden//EN','CALSCALE:GREGORIAN','METHOD:PUBLISH',...events,'END:VCALENDAR'].join('\r\n');
+}
+function generateTextMobile(appts, recipients) {
+  if (!appts.length) return 'No appointments in this range.';
+  const grouped = {};
+  appts.forEach(a => { if(!grouped[a.date]) grouped[a.date]=[]; grouped[a.date].push(a); });
+  const lines = ['Appointments shared from Aiden\n'];
+  Object.keys(grouped).sort().forEach(date => {
+    lines.push(fmtDateLong(date));
+    grouped[date].forEach(a => {
+      const r = recipients.find(rec => rec.id === a.recipientId);
+      const name = r ? ` (${r.nickname || r.name.split(' ')[0]})` : '';
+      lines.push(`  • ${a.time} – ${a.title}${name}`);
+      if(a.location) lines.push(`    📍 ${a.location}`);
+      if(a.notes)    lines.push(`    📝 ${a.notes}`);
+    });
+    lines.push('');
+  });
+  return lines.join('\n');
+}
+
+function ShareCalendarSheet({ appointments, recipients, onClose }) {
+  const today = todayISO();
+  const curMonth = today.slice(0,7);
+  const [selR, setSelR] = useState(() => new Set(recipients.map(r => r.id)));
+  const [range, setRange] = useState('upcoming');
+  const [format, setFormat] = useState('ics');
+  const [copied, setCopied] = useState(false);
+
+  function toggleR(id) {
+    setSelR(prev => { const n=new Set(prev); if(n.has(id)){if(n.size>1)n.delete(id);}else n.add(id); return n; });
+  }
+
+  const filtered = appointments
+    .filter(a => a.recipientId ? selR.has(a.recipientId) : true)
+    .filter(a => {
+      const d = a.date;
+      if(range==='month')    return d.startsWith(curMonth);
+      if(range==='30days')   return d>=today && d<=addDaysISO(today,30);
+      if(range==='upcoming') return d>=today;
+      return true;
+    })
+    .sort((a,b) => {
+      const ms = x => { const [y,mo,d]=(x.date||'').split('-').map(Number); return new Date(y,mo-1,d).getTime(); };
+      return ms(a)-ms(b);
+    });
+
+  async function handleShare() {
+    if(format==='ics'){
+      const content = generateICSMobile(filtered, recipients);
+      const file = new File([content],'aiden-appointments.ics',{type:'text/calendar'});
+      if(navigator.canShare&&navigator.canShare({files:[file]})){
+        try{ await navigator.share({files:[file],title:'Aiden Appointments'}); onClose(); return; }catch(e){if(e.name==='AbortError')return;}
+      }
+      const url=URL.createObjectURL(new Blob([content],{type:'text/calendar'}));
+      const a=document.createElement('a'); a.href=url; a.download='aiden-appointments.ics'; a.click(); URL.revokeObjectURL(url);
+    } else {
+      const text = generateTextMobile(filtered, recipients);
+      if(navigator.share){ try{ await navigator.share({text,title:'Aiden Appointments'}); onClose(); return; }catch(e){if(e.name==='AbortError')return;} }
+      await navigator.clipboard.writeText(text);
+      setCopied(true); setTimeout(()=>setCopied(false),2500);
+    }
+  }
+
+  const overlayStyle = { position:'fixed',inset:0,background:'rgba(38,32,26,0.5)',zIndex:600,display:'flex',alignItems:'flex-end',justifyContent:'center' };
+  const sheetStyle  = { background:'#fff',borderRadius:'22px 22px 0 0',width:'100%',maxWidth:480,maxHeight:'88vh',overflowY:'auto',paddingBottom:32 };
+  const ls = { fontSize:11,fontWeight:700,color:'#9b8e82',letterSpacing:0.8,textTransform:'uppercase',marginBottom:8 };
+
+  return (
+    <div style={overlayStyle} onClick={e=>{ if(e.target===e.currentTarget) onClose(); }}>
+      <div style={sheetStyle}>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'18px 20px 14px',borderBottom:`1px solid ${C.border}`,position:'sticky',top:0,background:'#fff',zIndex:10}}>
+          <div style={{display:'flex',alignItems:'center',gap:8}}>
+            <Share2 size={18} color={C.primary} />
+            <span style={{fontSize:17,fontWeight:800,color:C.text}}>Share Calendar</span>
+          </div>
+          <button onClick={onClose} style={{background:'none',border:'none',padding:4,cursor:'pointer',color:C.muted,fontSize:20}}>×</button>
+        </div>
+
+        <div style={{padding:'16px 20px',display:'flex',flexDirection:'column',gap:18}}>
+
+          {/* Recipients */}
+          <div>
+            <p style={ls}>Include appointments for</p>
+            <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+              {recipients.map(r => {
+                const active = selR.has(r.id);
+                const col = recipientColor(r.id);
+                return (
+                  <button key={r.id} onClick={()=>toggleR(r.id)} style={{display:'flex',alignItems:'center',gap:6,padding:'7px 14px',borderRadius:20,border:`1.5px solid ${active?col:C.border}`,background:active?col+'14':'white',color:active?col:C.muted,fontSize:13,fontWeight:600,cursor:'pointer'}}>
+                    {r.nickname||r.name.split(' ')[0]}
+                    {active&&<Check size={12} color={col}/>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Range */}
+          <div>
+            <p style={ls}>Date range</p>
+            <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8}}>
+              {[{id:'month',label:'This month'},{id:'30days',label:'Next 30 days'},{id:'upcoming',label:'All upcoming'},{id:'all',label:'All time'}].map(opt=>(
+                <button key={opt.id} onClick={()=>setRange(opt.id)} style={{padding:'10px 12px',borderRadius:12,border:`2px solid ${range===opt.id?C.primary:C.border}`,background:range===opt.id?C.primaryLight:'white',color:range===opt.id?C.primaryDark:C.muted,fontSize:13,fontWeight:range===opt.id?700:500,cursor:'pointer',textAlign:'center'}}>
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Format */}
+          <div>
+            <p style={ls}>Share as</p>
+            <div style={{display:'flex',gap:10}}>
+              <button onClick={()=>setFormat('ics')} style={{flex:1,padding:'14px 10px',borderRadius:14,border:`2px solid ${format==='ics'?C.primary:C.border}`,background:format==='ics'?C.primaryLight:'white',cursor:'pointer',display:'flex',flexDirection:'column',alignItems:'center',gap:8}}>
+                <Calendar size={20} color={format==='ics'?C.primaryDark:C.muted}/>
+                <div style={{textAlign:'center'}}>
+                  <p style={{fontSize:13,fontWeight:700,color:format==='ics'?C.primaryDark:C.text,margin:0}}>Calendar file</p>
+                  <p style={{fontSize:11,color:C.muted,margin:'2px 0 0'}}>iOS &amp; Google Calendar</p>
+                </div>
+              </button>
+              <button onClick={()=>setFormat('text')} style={{flex:1,padding:'14px 10px',borderRadius:14,border:`2px solid ${format==='text'?C.primary:C.border}`,background:format==='text'?C.primaryLight:'white',cursor:'pointer',display:'flex',flexDirection:'column',alignItems:'center',gap:8}}>
+                <Copy size={20} color={format==='text'?C.primaryDark:C.muted}/>
+                <div style={{textAlign:'center'}}>
+                  <p style={{fontSize:13,fontWeight:700,color:format==='text'?C.primaryDark:C.text,margin:0}}>Text list</p>
+                  <p style={{fontSize:11,color:C.muted,margin:'2px 0 0'}}>Text / email / paste</p>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          {/* Count */}
+          <div style={{background:'#f6f3f0',borderRadius:12,padding:'11px 14px',display:'flex',alignItems:'center',gap:8}}>
+            <Calendar size={15} color={C.muted}/>
+            <span style={{fontSize:13,color:C.muted}}>{filtered.length===0?'No appointments match':''+filtered.length+` appointment${filtered.length===1?'':'s'} will be shared`}</span>
+          </div>
+        </div>
+
+        <div style={{padding:'0 20px',display:'flex',gap:10}}>
+          <button onClick={onClose} style={{flex:1,background:'#f0ece8',color:C.muted,border:'none',borderRadius:12,padding:'13px 0',fontSize:14,fontWeight:600,cursor:'pointer'}}>Cancel</button>
+          <button onClick={handleShare} disabled={filtered.length===0} style={{flex:2,background:filtered.length>0?C.primary:C.border,color:'white',border:'none',borderRadius:12,padding:'13px 0',fontSize:14,fontWeight:700,cursor:filtered.length>0?'pointer':'default',display:'flex',alignItems:'center',justifyContent:'center',gap:8}}>
+            {format==='ics'?<Download size={15}/>:(copied?<Check size={15}/>:<Copy size={15}/>)}
+            {format==='ics'?'Share Calendar File':(copied?'Copied!':'Share Text List')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ─── CALENDAR TAB ──────────────────────────────────────────────────────────────
 
 function CalendarTab({ appointments, recipients }) {
   const [month, setMonth] = useState(2);
   const [year, setYear] = useState(2026);
   const [selected, setSelected] = useState(null);
+  const [showShare, setShowShare] = useState(false);
 
   const days = getDaysInMonth(month, year);
   const first = getFirstDay(month, year);
@@ -538,9 +707,14 @@ function CalendarTab({ appointments, recipients }) {
 
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
         <p style={{ fontSize: 14, fontWeight: 800, color: C.muted }}>{selected || "This month"}</p>
-        <button style={{ background: C.primaryLight, border: "none", borderRadius: 20, padding: "5px 12px", color: C.primary, fontSize: 12, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}>
-          <Plus size={12} /> Add
-        </button>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button onClick={() => setShowShare(true)} style={{ background: "#f0ece8", border: `1px solid ${C.border}`, borderRadius: 20, padding: "5px 12px", color: C.muted, fontSize: 12, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}>
+            <Share2 size={12} /> Share
+          </button>
+          <button style={{ background: C.primaryLight, border: "none", borderRadius: 20, padding: "5px 12px", color: C.primary, fontSize: 12, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}>
+            <Plus size={12} /> Add
+          </button>
+        </div>
       </div>
 
       {visible.length === 0 ? (
@@ -565,6 +739,14 @@ function CalendarTab({ appointments, recipients }) {
           </div>
         );
       })}
+
+      {showShare && (
+        <ShareCalendarSheet
+          appointments={appointments}
+          recipients={recipients}
+          onClose={() => setShowShare(false)}
+        />
+      )}
     </div>
   );
 }
