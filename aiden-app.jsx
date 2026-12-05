@@ -4,7 +4,8 @@ import {
   Plus, ChevronRight, ChevronLeft, Phone, Heart,
   CheckSquare, Square, Send, Clock, FileText,
   AlertCircle, Bell, Check, Info, ExternalLink,
-  Share2, Download, Copy, Calendar,
+  Share2, Download, Copy, Calendar, Pencil, Trash2,
+  ArrowRightLeft, Sparkles, Activity, ClipboardCheck, X,
 } from "lucide-react";
 
 // ─── COLOR PALETTE (warm neutrals) ─────────────────────────────────────────────
@@ -338,18 +339,96 @@ function HomeTab({ recipients, onSelect }) {
 
 // ─── RECIPIENT PROFILE ─────────────────────────────────────────────────────────
 
-function RecipientProfile({ r, onBack, doctors, appointments }) {
+function RemoveConfirmModal({ r, onClose, onConfirm }) {
+  const [typed, setTyped] = useState("");
+  const confirmed = typed.trim().toLowerCase() === r.name.trim().toLowerCase();
+  return (
+    <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", zIndex: 100, display: "flex", alignItems: "flex-end", justifyContent: "center" }}>
+      <div style={{ background: C.card, borderRadius: "24px 24px 0 0", padding: "28px 20px 36px", width: "100%", maxWidth: 390 }}>
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", textAlign: "center", gap: 10, marginBottom: 20 }}>
+          <div style={{ width: 52, height: 52, borderRadius: "50%", background: "#fdf0f0", display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <Trash2 size={22} color={C.coral} />
+          </div>
+          <p style={{ fontSize: 19, fontWeight: 900, color: C.text }}>Remove {r.nickname}?</p>
+          <p style={{ fontSize: 13, color: C.muted, lineHeight: 1.65 }}>
+            This will permanently delete <strong>{r.name}</strong> and all their information — appointments, doctors, medications, and history. <strong>This cannot be undone.</strong>
+          </p>
+        </div>
+        <p style={{ fontSize: 13, fontWeight: 700, color: C.text, marginBottom: 6 }}>Type <strong>{r.name}</strong> to confirm</p>
+        <input value={typed} onChange={e => setTyped(e.target.value)} placeholder={r.name}
+          style={{ width: "100%", border: `1.5px solid ${confirmed ? C.sage : C.border}`, borderRadius: 12, padding: "11px 14px", fontSize: 14, background: confirmed ? "#f0f7f2" : "#fff", outline: "none", boxSizing: "border-box", marginBottom: 14, transition: "border-color 0.15s" }} />
+        <button onClick={() => { if (confirmed) { onConfirm(); onClose(); } }} disabled={!confirmed}
+          style={{ width: "100%", background: confirmed ? C.coral : C.border, color: "#fff", border: "none", borderRadius: 14, padding: 14, fontSize: 15, fontWeight: 800, cursor: confirmed ? "pointer" : "not-allowed", marginBottom: 10 }}>
+          Permanently remove
+        </button>
+        <button onClick={onClose} style={{ width: "100%", background: "none", border: "none", color: C.muted, fontSize: 14, fontWeight: 700, cursor: "pointer", padding: 8 }}>Cancel</button>
+      </div>
+    </div>
+  );
+}
+
+function RecipientProfile({ r, onBack, doctors, appointments, onRemove }) {
   const [tab, setTab] = useState("overview");
+  const [insTab, setInsTab] = useState("refills");
+  const [removingDoctor, setRemovingDoctor] = useState(null);
+  const [showRemoveConfirm, setShowRemoveConfirm] = useState(false);
+  const [changes, setChanges] = useState([]);
+  const [showLogChange, setShowLogChange] = useState(false);
+  const [changeForm, setChangeForm] = useState({ type: "Health update", description: "" });
   const color = recipientColor(r.id);
-  const lightColor = recipientLightColor(r.id);
   const myDoctors = doctors.filter(d => d.recipientId === r.id);
   const myAppts = appointments.filter(a => a.recipientId === r.id);
-  const tabs = [{ id: "overview", label: "Overview" }, { id: "guidance", label: "Guidance" }, { id: "notes", label: "Notes" }];
+  const upcomingAppts = myAppts.filter(a => a.date >= todayISO());
+  const tabs = [
+    { id: "overview", label: "Overview" },
+    { id: "guidance", label: "Guidance" },
+    { id: "insurance", label: "Insurance" },
+    { id: "changes", label: "Changes" },
+    { id: "digest", label: "Digest" },
+    { id: "notes", label: "Notes" },
+  ];
 
   return (
     <div>
+      {showRemoveConfirm && (
+        <RemoveConfirmModal r={r} onClose={() => setShowRemoveConfirm(false)} onConfirm={() => { onRemove?.(r.id); onBack(); }} />
+      )}
+      {showLogChange && (
+        <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", zIndex: 100, display: "flex", alignItems: "flex-end", justifyContent: "center" }}>
+          <div style={{ background: C.card, borderRadius: "24px 24px 0 0", padding: "24px 20px 36px", width: "100%", maxWidth: 390 }}>
+            <p style={{ fontSize: 17, fontWeight: 900, color: C.text, marginBottom: 16 }}>Log a change</p>
+            <p style={{ fontSize: 11, fontWeight: 700, color: C.mutedLight, letterSpacing: 0.6, textTransform: "uppercase", marginBottom: 6 }}>Type</p>
+            <select value={changeForm.type} onChange={e => setChangeForm(p => ({ ...p, type: e.target.value }))}
+              style={{ width: "100%", border: `1px solid ${C.border}`, borderRadius: 10, padding: "10px 12px", fontSize: 14, marginBottom: 12, background: "#fff", color: C.text }}>
+              {["Health update", "Medication change", "Incident", "Move / location change", "Other"].map(t => <option key={t}>{t}</option>)}
+            </select>
+            <p style={{ fontSize: 11, fontWeight: 700, color: C.mutedLight, letterSpacing: 0.6, textTransform: "uppercase", marginBottom: 6 }}>Description</p>
+            <textarea value={changeForm.description} onChange={e => setChangeForm(p => ({ ...p, description: e.target.value }))} rows={3} placeholder="What happened?"
+              style={{ width: "100%", border: `1px solid ${C.border}`, borderRadius: 10, padding: "10px 12px", fontSize: 14, resize: "none", outline: "none", boxSizing: "border-box", marginBottom: 16, fontFamily: "inherit" }} />
+            <button onClick={() => {
+              if (!changeForm.description.trim()) return;
+              setChanges(prev => [{ id: Date.now(), type: changeForm.type, description: changeForm.description, date: todayISO(), createdAt: new Date().toISOString() }, ...prev]);
+              setChangeForm({ type: "Health update", description: "" });
+              setShowLogChange(false);
+            }} style={{ width: "100%", background: color, color: "#fff", border: "none", borderRadius: 14, padding: 14, fontSize: 15, fontWeight: 800, cursor: "pointer", marginBottom: 10 }}>Save change</button>
+            <button onClick={() => setShowLogChange(false)} style={{ width: "100%", background: "none", border: "none", color: C.muted, fontSize: 14, fontWeight: 700, cursor: "pointer" }}>Cancel</button>
+          </div>
+        </div>
+      )}
+
       <div style={{ background: color, padding: "12px 16px 0", color: "white" }}>
-        <BackBtn onBack={onBack} />
+        {/* Header row */}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+          <BackBtn onBack={onBack} />
+          <div style={{ display: "flex", gap: 8 }}>
+            <button onClick={() => setShowLogChange(true)} style={{ background: "rgba(255,255,255,0.22)", border: "none", borderRadius: 20, padding: "6px 12px", color: "white", fontSize: 12, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}>
+              <Plus size={12} /> Log a change
+            </button>
+            <button onClick={() => setShowRemoveConfirm(true)} style={{ background: "rgba(255,255,255,0.15)", border: "none", borderRadius: 20, padding: "6px 12px", color: "rgba(255,255,255,0.75)", fontSize: 12, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}>
+              <Pencil size={12} /> Edit
+            </button>
+          </div>
+        </div>
         <div style={{ display: "flex", gap: 14, alignItems: "center", paddingBottom: 16 }}>
           <div style={{ width: 68, height: 68, background: "rgba(255,255,255,0.22)", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 24, fontWeight: 900, flexShrink: 0, border: "3px solid rgba(255,255,255,0.35)", letterSpacing: -1 }}>
             {initials(r.name)}
@@ -360,9 +439,9 @@ function RecipientProfile({ r, onBack, doctors, appointments }) {
             <p style={{ fontSize: 12, opacity: 0.8, marginTop: 2 }}>Age {r.age} · {r.email}</p>
           </div>
         </div>
-        <div style={{ display: "flex" }}>
+        <div style={{ display: "flex", overflowX: "auto", gap: 0 }}>
           {tabs.map(t => (
-            <button key={t.id} onClick={() => setTab(t.id)} style={{ flex: 1, padding: "10px 4px", background: "none", border: "none", color: tab === t.id ? "white" : "rgba(255,255,255,0.5)", fontWeight: 700, fontSize: 13, cursor: "pointer", borderBottom: tab === t.id ? "3px solid white" : "3px solid transparent" }}>
+            <button key={t.id} onClick={() => setTab(t.id)} style={{ flexShrink: 0, padding: "10px 14px", background: "none", border: "none", color: tab === t.id ? "white" : "rgba(255,255,255,0.5)", fontWeight: 700, fontSize: 12, cursor: "pointer", borderBottom: tab === t.id ? "3px solid white" : "3px solid transparent", whiteSpace: "nowrap" }}>
               {t.label}
             </button>
           ))}
@@ -387,7 +466,7 @@ function RecipientProfile({ r, onBack, doctors, appointments }) {
               {r.medications.map((m, i) => (
                 <div key={i} style={{ display: "flex", alignItems: "center", gap: 10, padding: "7px 0", borderBottom: i < r.medications.length - 1 ? `1px solid ${C.bg}` : "none" }}>
                   <div style={{ width: 8, height: 8, borderRadius: "50%", background: C.peach, flexShrink: 0 }} />
-                  <span style={{ fontSize: 14, color: C.text, fontWeight: 500 }}>{m}</span>
+                  <span style={{ fontSize: 14, color: C.text, fontWeight: 500 }}>{typeof m === "string" ? m : m.name}</span>
                 </div>
               ))}
             </div>
@@ -398,17 +477,62 @@ function RecipientProfile({ r, onBack, doctors, appointments }) {
                 <button style={{ background: "none", border: "none", color, fontSize: 12, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 3, marginTop: -10 }}><Plus size={12} /> Add</button>
               </div>
               {myDoctors.map((d, i) => (
-                <div key={d.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderBottom: i < myDoctors.length - 1 ? `1px solid ${C.bg}` : "none" }}>
-                  <div>
-                    <p style={{ fontSize: 14, fontWeight: 700, color: C.text }}>{d.name}</p>
-                    <p style={{ fontSize: 12, color, fontWeight: 600 }}>{d.specialty}</p>
-                    {d.notes ? <p style={{ fontSize: 11, color: C.mutedLight, marginTop: 1 }}>{d.notes}</p> : null}
-                  </div>
-                  <button style={{ width: 36, height: 36, background: color + "18", border: "none", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
-                    <Phone size={14} color={color} />
-                  </button>
+                <div key={d.id}>
+                  {removingDoctor === d.id ? (
+                    <div style={{ background: "#fdf5f5", borderRadius: 12, padding: "10px 12px", marginBottom: 8 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 8 }}>
+                        <Trash2 size={13} color={C.coral} />
+                        <span style={{ fontSize: 13, fontWeight: 700, color: C.text }}>Remove {d.name}?</span>
+                      </div>
+                      {upcomingAppts.filter(a => a.doctor === d.name).length > 0 && (
+                        <div style={{ background: "#fffbeb", border: "1px solid #f0d06040", borderRadius: 8, padding: "7px 10px", fontSize: 12, color: "#7a5a00", marginBottom: 8, display: "flex", gap: 6, alignItems: "center" }}>
+                          <AlertCircle size={12} color="#b08020" style={{ flexShrink: 0 }} />
+                          {upcomingAppts.filter(a => a.doctor === d.name).length} upcoming appointment{upcomingAppts.filter(a => a.doctor === d.name).length > 1 ? "s" : ""} with {d.name} will still be on the schedule.
+                        </div>
+                      )}
+                      <div style={{ display: "flex", gap: 8 }}>
+                        <button onClick={() => setRemovingDoctor(null)} style={{ flex: 1, background: "none", border: `1px solid ${C.border}`, borderRadius: 8, padding: "7px 0", fontSize: 13, fontWeight: 700, color: C.muted, cursor: "pointer" }}>Cancel</button>
+                        <button onClick={() => setRemovingDoctor(null)} style={{ flex: 1, background: C.coral, border: "none", borderRadius: 8, padding: "7px 0", fontSize: 13, fontWeight: 700, color: "#fff", cursor: "pointer" }}>Remove</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 0", borderBottom: i < myDoctors.length - 1 ? `1px solid ${C.bg}` : "none" }}>
+                      <div>
+                        <p style={{ fontSize: 14, fontWeight: 700, color: C.text }}>{d.name}</p>
+                        <p style={{ fontSize: 12, color, fontWeight: 600 }}>{d.specialty}</p>
+                        {d.notes ? <p style={{ fontSize: 11, color: C.mutedLight, marginTop: 1 }}>{d.notes}</p> : null}
+                      </div>
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <button onClick={() => setRemovingDoctor(d.id)} style={{ width: 32, height: 32, background: "#fdf5f5", border: "none", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
+                          <Trash2 size={13} color={C.coral} />
+                        </button>
+                        <button style={{ width: 32, height: 32, background: color + "18", border: "none", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
+                          <Phone size={13} color={color} />
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ))}
+            </div>
+
+            <div style={{ background: C.card, borderRadius: 18, padding: 16, marginBottom: 12, border: `1px solid ${C.border}` }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
+                <SectionLabel>Insurance</SectionLabel>
+              </div>
+              {r.insurancePlans.map((key, i) => {
+                const info = INSURANCE_INFO[key];
+                return info ? (
+                  <div key={key} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 0", borderBottom: i < r.insurancePlans.length - 1 ? `1px solid ${C.bg}` : "none" }}>
+                    <span style={{ fontSize: 20 }}>{info.emoji}</span>
+                    <div style={{ flex: 1 }}>
+                      <p style={{ fontSize: 14, fontWeight: 700, color: C.text }}>{info.name}</p>
+                      <p style={{ fontSize: 11, color: info.color, fontWeight: 600 }}>{info.parts[0].phone}</p>
+                    </div>
+                    <span style={{ background: info.color + "18", color: info.color, borderRadius: 20, padding: "2px 8px", fontSize: 11, fontWeight: 700 }}>{info.shortName}</span>
+                  </div>
+                ) : null;
+              })}
             </div>
 
             <div style={{ background: C.card, borderRadius: 18, padding: 16, border: `1px solid ${C.border}` }}>
@@ -416,8 +540,8 @@ function RecipientProfile({ r, onBack, doctors, appointments }) {
                 <SectionLabel>Upcoming Appointments</SectionLabel>
                 <button style={{ background: "none", border: "none", color, fontSize: 12, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 3, marginTop: -10 }}><Plus size={12} /> Add</button>
               </div>
-              {myAppts.slice(0, 3).map((a, i) => (
-                <div key={a.id} style={{ padding: "8px 0", borderBottom: i < Math.min(myAppts.length, 3) - 1 ? `1px solid ${C.bg}` : "none" }}>
+              {upcomingAppts.slice(0, 3).map((a, i) => (
+                <div key={a.id} style={{ padding: "8px 0", borderBottom: i < Math.min(upcomingAppts.length, 3) - 1 ? `1px solid ${C.bg}` : "none" }}>
                   <p style={{ fontSize: 14, fontWeight: 700, color: C.text }}>{a.title}</p>
                   <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 3 }}>
                     <Clock size={11} color={C.mutedLight} />
@@ -452,6 +576,124 @@ function RecipientProfile({ r, onBack, doctors, appointments }) {
           </>
         )}
 
+        {tab === "insurance" && (
+          <>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 16 }}>
+              {[["refills","Refills"],["claims","Claims"],["priorauth","Prior Auth"],["appeal","Appeal"]].map(([id, label]) => (
+                <button key={id} onClick={() => setInsTab(id)} style={{ padding: "7px 14px", borderRadius: 20, border: `1px solid ${insTab === id ? color : color + "40"}`, fontSize: 12, fontWeight: insTab === id ? 800 : 600, color: insTab === id ? "#fff" : color, background: insTab === id ? color : "transparent", cursor: "pointer" }}>{label}</button>
+              ))}
+            </div>
+            {insTab === "refills" && (
+              <div style={{ background: C.card, borderRadius: 18, padding: 16, border: `1px solid ${C.border}` }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                  <SectionLabel>Refills</SectionLabel>
+                  <button style={{ background: "none", border: "none", color, fontSize: 12, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 3, marginTop: -10 }}><Plus size={12} /> Track</button>
+                </div>
+                {r.medications.map((m, i) => {
+                  const name = typeof m === "string" ? m : m.name;
+                  return (
+                    <div key={i} style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 0", borderBottom: i < r.medications.length - 1 ? `1px solid ${C.bg}` : "none" }}>
+                      <div style={{ width: 8, height: 8, borderRadius: "50%", background: C.peach, flexShrink: 0 }} />
+                      <span style={{ fontSize: 14, color: C.text, flex: 1 }}>{name}</span>
+                      <span style={{ fontSize: 11, background: C.bg, color: C.muted, borderRadius: 10, padding: "2px 8px", fontWeight: 600 }}>Track refill</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {insTab === "claims" && (
+              <div style={{ background: C.card, borderRadius: 18, padding: 16, border: `1px solid ${C.border}` }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                  <SectionLabel>Claims</SectionLabel>
+                  <button style={{ background: "none", border: "none", color, fontSize: 12, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 3, marginTop: -10 }}><Plus size={12} /> Log claim</button>
+                </div>
+                <p style={{ fontSize: 13, color: C.mutedLight, textAlign: "center", padding: "20px 0" }}>No claims logged yet. Tap "Log claim" to start tracking.</p>
+              </div>
+            )}
+            {insTab === "priorauth" && (
+              <div style={{ background: C.card, borderRadius: 18, padding: 16, border: `1px solid ${C.border}` }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                  <SectionLabel>Prior Authorizations</SectionLabel>
+                  <button style={{ background: "none", border: "none", color, fontSize: 12, fontWeight: 700, cursor: "pointer", display: "flex", alignItems: "center", gap: 3, marginTop: -10 }}><Plus size={12} /> Add</button>
+                </div>
+                <p style={{ fontSize: 13, color: C.mutedLight, textAlign: "center", padding: "20px 0" }}>No prior auths on file. Tap "Add" to log one.</p>
+              </div>
+            )}
+            {insTab === "appeal" && (
+              <div style={{ background: C.card, borderRadius: 18, padding: 16, border: `1px solid ${C.border}` }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                  <SectionLabel>Appeal Builder</SectionLabel>
+                </div>
+                <div style={{ background: "linear-gradient(135deg, #e8d8d4 0%, #d8e2ec 100%)", borderRadius: 14, padding: 14, marginBottom: 12 }}>
+                  <p style={{ fontSize: 13, fontWeight: 800, color: C.text, marginBottom: 4 }}>Build a denial appeal</p>
+                  <p style={{ fontSize: 12, color: C.muted, lineHeight: 1.55 }}>Log a claim and prior auth first, then Aiden will help you draft a formal appeal letter.</p>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {tab === "changes" && (
+          <>
+            <button onClick={() => setShowLogChange(true)} style={{ width: "100%", background: color, color: "#fff", border: "none", borderRadius: 14, padding: "12px 0", fontSize: 14, fontWeight: 800, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 7, marginBottom: 16 }}>
+              <Plus size={15} /> Log a change
+            </button>
+            {changes.length === 0 ? (
+              <div style={{ background: C.card, borderRadius: 18, padding: 24, border: `1px solid ${C.border}`, textAlign: "center" }}>
+                <Activity size={28} color={C.mutedLight} style={{ marginBottom: 10 }} />
+                <p style={{ fontSize: 14, fontWeight: 700, color: C.muted, marginBottom: 4 }}>No changes logged yet</p>
+                <p style={{ fontSize: 12, color: C.mutedLight, lineHeight: 1.55 }}>Record health updates, medication changes, and incidents to build a timeline you can share with doctors.</p>
+              </div>
+            ) : changes.map((c, i) => (
+              <div key={c.id} style={{ background: C.card, borderRadius: 16, padding: 14, marginBottom: 10, border: `1px solid ${C.border}` }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                  <span style={{ fontSize: 11, fontWeight: 800, color, letterSpacing: 0.5, textTransform: "uppercase" }}>{c.type}</span>
+                  <span style={{ fontSize: 11, color: C.mutedLight }}>{c.date}</span>
+                </div>
+                <p style={{ fontSize: 13, color: C.text, lineHeight: 1.6 }}>{c.description}</p>
+              </div>
+            ))}
+          </>
+        )}
+
+        {tab === "digest" && (
+          <div style={{ background: C.card, borderRadius: 18, padding: 20, border: `1px solid ${C.border}` }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 16 }}>
+              <div style={{ width: 36, height: 36, background: "linear-gradient(135deg, #dde8f6, #f0dde6)", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center" }}>
+                <Sparkles size={16} color={color} />
+              </div>
+              <div>
+                <p style={{ fontSize: 15, fontWeight: 800, color: C.text }}>Family digest</p>
+                <p style={{ fontSize: 12, color: C.muted }}>A summary for {r.nickname}'s care circle</p>
+              </div>
+            </div>
+            <div style={{ background: C.bg, borderRadius: 12, padding: 14, marginBottom: 12 }}>
+              <p style={{ fontSize: 11, fontWeight: 800, color: C.mutedLight, letterSpacing: 0.6, textTransform: "uppercase", marginBottom: 8 }}>Upcoming appointments</p>
+              {upcomingAppts.slice(0, 3).map((a, i) => (
+                <p key={a.id} style={{ fontSize: 13, color: C.text, lineHeight: 1.65, marginBottom: 4 }}>• {a.title} — {a.date}{a.doctor ? ` with ${a.doctor}` : ""}</p>
+              ))}
+              {upcomingAppts.length === 0 && <p style={{ fontSize: 13, color: C.mutedLight }}>No upcoming appointments.</p>}
+            </div>
+            <div style={{ background: C.bg, borderRadius: 12, padding: 14, marginBottom: 12 }}>
+              <p style={{ fontSize: 11, fontWeight: 800, color: C.mutedLight, letterSpacing: 0.6, textTransform: "uppercase", marginBottom: 8 }}>Medications</p>
+              {r.medications.map((m, i) => (
+                <p key={i} style={{ fontSize: 13, color: C.text, lineHeight: 1.65 }}>• {typeof m === "string" ? m : m.name}</p>
+              ))}
+            </div>
+            {changes.length > 0 && (
+              <div style={{ background: C.bg, borderRadius: 12, padding: 14 }}>
+                <p style={{ fontSize: 11, fontWeight: 800, color: C.mutedLight, letterSpacing: 0.6, textTransform: "uppercase", marginBottom: 8 }}>Recent changes</p>
+                {changes.slice(0, 3).map((c, i) => (
+                  <p key={c.id} style={{ fontSize: 13, color: C.text, lineHeight: 1.65 }}>• {c.type}: {c.description}</p>
+                ))}
+              </div>
+            )}
+            <button style={{ width: "100%", background: color, color: "#fff", border: "none", borderRadius: 14, padding: 12, fontSize: 14, fontWeight: 800, cursor: "pointer", marginTop: 16, display: "flex", alignItems: "center", justifyContent: "center", gap: 7 }}>
+              <Share2 size={15} /> Share digest
+            </button>
+          </div>
+        )}
+
         {tab === "notes" && (
           <>
             <div style={{ background: C.card, borderRadius: 18, padding: 16, border: `1px solid ${C.border}` }}>
@@ -460,6 +702,11 @@ function RecipientProfile({ r, onBack, doctors, appointments }) {
                 <button style={{ background: color + "18", border: "none", borderRadius: 10, padding: "5px 12px", color, fontSize: 12, fontWeight: 700, cursor: "pointer" }}>Edit</button>
               </div>
               <p style={{ fontSize: 14, color: "#4a4038", lineHeight: 1.8 }}>{r.notes}</p>
+            </div>
+            <div style={{ marginTop: 24, paddingTop: 16, borderTop: `1px solid ${C.border}` }}>
+              <button onClick={() => setShowRemoveConfirm(true)} style={{ display: "flex", alignItems: "center", gap: 6, background: "none", border: "none", fontSize: 13, fontWeight: 600, color: C.coral, cursor: "pointer", padding: 0 }}>
+                <Trash2 size={14} /> Remove {r.nickname} from Aiden
+              </button>
             </div>
           </>
         )}
@@ -1060,7 +1307,7 @@ const NAV = [
 export default function AidenApp() {
   const [tab, setTab] = useState("home");
   const [selRecipient, setSelRecipient] = useState(null);
-  const [recipients] = useState(INITIAL_RECIPIENTS);
+  const [recipients, setRecipients] = useState(INITIAL_RECIPIENTS);
   const [appointments] = useState(INITIAL_APPOINTMENTS);
   const [doctors] = useState(INITIAL_DOCTORS);
   const [logistics, setLogistics] = useState(INITIAL_LOGISTICS);
@@ -1074,7 +1321,7 @@ export default function AidenApp() {
   function renderContent() {
     if (tab === "home") {
       return selRecipient
-        ? <RecipientProfile r={selRecipient} onBack={() => setSelRecipient(null)} doctors={doctors} appointments={appointments} />
+        ? <RecipientProfile r={selRecipient} onBack={() => setSelRecipient(null)} doctors={doctors} appointments={appointments} onRemove={id => { setRecipients(prev => prev.filter(r => r.id !== id)); setSelRecipient(null); }} />
         : <HomeTab recipients={recipients} onSelect={r => setSelRecipient(r)} />;
     }
     if (tab === "calendar")  return <CalendarTab appointments={appointments} recipients={recipients} />;
