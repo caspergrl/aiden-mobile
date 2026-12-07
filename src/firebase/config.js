@@ -1,6 +1,7 @@
 import { initializeApp, getApps } from 'firebase/app';
-import { initializeAuth, getReactNativePersistence } from 'firebase/auth';
+import { initializeAuth, getAuth, getReactNativePersistence, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
+import { getFunctions } from 'firebase/functions';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const firebaseConfig = {
@@ -14,8 +15,26 @@ const firebaseConfig = {
 
 const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
 
-export const auth = initializeAuth(app, {
-  persistence: getReactNativePersistence(AsyncStorage),
-});
+// initializeAuth throws if called twice (hot reload). Fall back to getAuth.
+let auth;
+try {
+  auth = initializeAuth(app, { persistence: getReactNativePersistence(AsyncStorage) });
+} catch {
+  auth = getAuth(app);
+}
+export { auth };
 
 export const db = getFirestore(app);
+export const functions = getFunctions(app);
+
+// Resolves once a signed-in user exists (anonymous until real auth is built).
+export const waitForAuth = new Promise(resolve => {
+  const unsub = onAuthStateChanged(auth, user => {
+    if (user) {
+      unsub();
+      resolve(user);
+    } else {
+      signInAnonymously(auth).catch(() => {});
+    }
+  });
+});
