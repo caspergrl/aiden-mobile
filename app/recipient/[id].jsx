@@ -515,6 +515,9 @@ export default function RecipientProfile() {
   const [changes, setChanges] = useState([]);
   const [editingNotes, setEditingNotes] = useState(false);
   const [notesDraft, setNotesDraft] = useState('');
+  const { listening: notesListening, interimText: notesInterim, toggle: toggleNotesMic, available: notesVoiceAvailable } = useVoiceInput((transcript) => {
+    setNotesDraft(prev => (prev.trim() ? prev + ' ' + transcript : transcript));
+  });
   const [medImporting, setMedImporting] = useState(false);
   const [medDiff, setMedDiff] = useState(null);
   const [showAddAppt, setShowAddAppt] = useState(false);
@@ -947,15 +950,26 @@ export default function RecipientProfile() {
                   : <HeaderAction label="Edit" color={color} onPress={() => { setNotesDraft(r.notes ?? ''); setEditingNotes(true); }} />
               }>
               {editingNotes ? (
-                <TextInput
-                  style={s.notesInput}
-                  value={notesDraft}
-                  onChangeText={setNotesDraft}
-                  multiline
-                  placeholder="Add care notes, preferences, important reminders…"
-                  placeholderTextColor={C.mutedLight}
-                  autoFocus
-                />
+                <>
+                  <TextInput
+                    style={[s.notesInput, notesListening && { color: color }]}
+                    value={notesListening ? notesInterim : notesDraft}
+                    onChangeText={notesListening ? undefined : setNotesDraft}
+                    editable={!notesListening}
+                    multiline
+                    placeholder={notesListening ? 'Listening…' : 'Add care notes, preferences, important reminders…'}
+                    placeholderTextColor={notesListening ? color : C.mutedLight}
+                    autoFocus
+                  />
+                  {notesVoiceAvailable && (
+                    <TouchableOpacity
+                      onPress={toggleNotesMic}
+                      style={[ms2.micBtn, notesListening && { backgroundColor: color, borderColor: color }, { alignSelf: 'flex-end', marginTop: 8 }]}
+                    >
+                      {notesListening ? <MicOff size={14} color="#fff" /> : <Mic size={14} color={C.muted} />}
+                    </TouchableOpacity>
+                  )}
+                </>
               ) : (
                 <Text style={{ fontSize: 14, color: '#4a4038', lineHeight: 24, paddingTop: 4 }}>
                   {r.notes || <Text style={{ color: C.mutedLight }}>No notes yet. Tap Edit to add care notes.</Text>}
