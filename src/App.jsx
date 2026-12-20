@@ -11,7 +11,7 @@ import { Confetti, TodoDone } from './Celebration';
 import { useFieldErrors, FieldError, errBorder, ERROR_RED, requiredError, phoneError, emailError, urlError, firstError } from './validation';
 import { auth, db, storage } from './firebase';
 import { onAuthStateChanged, signOut, updateProfile, sendPasswordResetEmail } from 'firebase/auth';
-import { collection, doc, getDocs, getDoc, addDoc, updateDoc, deleteDoc, setDoc, writeBatch, query, where, serverTimestamp } from 'firebase/firestore';
+import { collection, doc, getDocs, getDoc, addDoc, updateDoc, deleteDoc, setDoc, writeBatch, query, where, serverTimestamp, deleteField } from 'firebase/firestore';
 import {
   ref as storageRef, listAll, getMetadata,
   getDownloadURL, uploadBytes, deleteObject,
@@ -5548,6 +5548,10 @@ export default function AidenApp() {
   const [authLoading, setAuthLoading] = useState(true);
   const [orgInfo, setOrgInfo]   = useState(null);  // { id, name, type }
   const [orgRole, setOrgRole]   = useState(null);
+  const [orgResolved, setOrgResolved] = useState(false); // data is never loaded or written before the org is known
+  const [orgError, setOrgError]       = useState(false);
+  const [reloadKey, setReloadKey]     = useState(0);
+  const [notice, setNotice]           = useState(null);  // { text } — transient banner
   const [dataLoading, setDataLoading] = useState(false);
   const [tab, setTab] = useState("home");
   const [selRecipient, setSelRecipient] = useState(null);
@@ -5734,48 +5738,72 @@ export default function AidenApp() {
     return () => { unsubscribe(); clearTimeout(timeout); };
   }, []);
 
-  // Load org membership when user signs in
-  useEffect(() => {
-    if (!user) { setOrgInfo(null); setOrgRole(null); return; }
-    (async () => {
+  // ── Organization + data loading ──────────────────────────────────────────────
+  // Resolves which org (if any) the user belongs to, THEN loads data from the right
+  // place. If the lookup fails we stop and offer a retry rather than guessing:
+  // falling back to personal data would show an org caregiver an empty (or
+  // seeded) account and send their entries to the wrong place.
+  async function resolveOrg(u) {
+    let profile = null;
+    try {
+      const userSnap = await getDoc(doc(db, 'users', u.uid));
+      profile = userSnap.exists() ? userSnap.data() : null;
+    } catch { return { failed: true }; }
+
+    if (profile?.orgId) {
       try {
-        const userSnap = await getDoc(doc(db, 'users', user.uid));
-        const profile  = userSnap.exists() ? userSnap.data() : null;
-        if (profile?.orgId) {
-          const memSnap = await getDoc(doc(db, 'organizations', profile.orgId, 'members', user.uid));
-          if (memSnap.exists()) {
-            const orgSnap = await getDoc(doc(db, 'organizations', profile.orgId));
-            setOrgInfo(orgSnap.exists() ? { id: orgSnap.id, ...orgSnap.data() } : null);
-            setOrgRole(memSnap.data().role || null);
-            return;
+        const memSnap = await getDoc(doc(db, 'organizations', profile.orgId, 'members', u.uid));
+        if (memSnap.exists()) {
+          const orgSnap = await getDoc(doc(db, 'organizations', profile.orgId));
+          if (orgSnap.exists()) {
+            return { org: { id: orgSnap.id, ...orgSnap.data() }, role: memSnap.data().role || null };
           }
-          // Removed from org — clean up
-          await updateDoc(doc(db, 'users', user.uid), { orgId: null, orgRole: null }).catch(() => {});
         }
-        // Check for pending invites
-        const q = query(collection(db, 'orgInvites'), where('email', '==', (user.email || '').toLowerCase()), where('status', '==', 'pending')); // invites are stored lowercase
-        const invSnap = await getDocs(q);
-        if (!invSnap.empty) {
-          const invDoc = invSnap.docs[0];
-          const inv    = invDoc.data();
-          const batch  = writeBatch(db);
-          batch.set(doc(db, 'organizations', inv.orgId, 'members', user.uid), {
-            uid: user.uid, email: user.email, name: profile?.name || user.displayName || '',
-            role: inv.role, addedAt: serverTimestamp(), addedBy: inv.invitedBy,
-            inviteId: invDoc.id, // security rules check this pending invite
-          });
-          batch.set(doc(db, 'users', user.uid), { orgId: inv.orgId, orgRole: inv.role }, { merge: true });
-          batch.update(invDoc.ref, { status: 'accepted', acceptedAt: serverTimestamp() });
-          await batch.commit();
-          const orgSnap = await getDoc(doc(db, 'organizations', inv.orgId));
-          setOrgInfo(orgSnap.exists() ? { id: orgSnap.id, ...orgSnap.data() } : null);
-          setOrgRole(inv.role);
-        } else {
-          setOrgInfo(null); setOrgRole(null);
-        }
-      } catch { setOrgInfo(null); setOrgRole(null); }
+        // Removed from the org (or the org no longer exists) — clean up
+        await updateDoc(doc(db, 'users', u.uid), { orgId: null, orgRole: null }).catch(() => {});
+      } catch { return { failed: true }; }
+    }
+
+    // Pending invite for this email → join automatically (same as web)
+    try {
+      const q = query(collection(db, 'orgInvites'), where('email', '==', (u.email || '').toLowerCase()), where('status', '==', 'pending')); // invites are stored lowercase
+      const invSnap = await getDocs(q);
+      if (!invSnap.empty) {
+        const invDoc = invSnap.docs[0];
+        const inv    = invDoc.data();
+        const batch  = writeBatch(db);
+        batch.set(doc(db, 'organizations', inv.orgId, 'members', u.uid), {
+          uid: u.uid, email: u.email, name: profile?.name || u.displayName || '',
+          role: inv.role, addedAt: serverTimestamp(), addedBy: inv.invitedBy,
+          inviteId: invDoc.id, // security rules check this pending invite
+        });
+        batch.set(doc(db, 'users', u.uid), { orgId: inv.orgId, orgRole: inv.role }, { merge: true });
+        batch.update(invDoc.ref, { status: 'accepted', acceptedAt: serverTimestamp() });
+        await batch.commit();
+        const orgSnap = await getDoc(doc(db, 'organizations', inv.orgId));
+        return { org: orgSnap.exists() ? { id: orgSnap.id, ...orgSnap.data() } : null, role: inv.role };
+      }
+    } catch { /* no usable invite (e.g. email not verified yet) — carry on as a personal account */ }
+    return { org: null, role: null };
+  }
+
+  useEffect(() => {
+    if (!user) {
+      setOrgInfo(null); setOrgRole(null); setOrgError(false); setOrgResolved(false);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      setOrgError(false); setOrgResolved(false); setDataLoading(true);
+      const res = await resolveOrg(user);
+      if (cancelled) return;
+      if (res.failed) { setOrgError(true); setDataLoading(false); return; }
+      setOrgInfo(res.org); setOrgRole(res.role);
+      await loadUserData(user.uid, res.org);
+      if (!cancelled) setOrgResolved(true);
     })();
-  }, [user]); // eslint-disable-line react-hooks/exhaustive-deps
+    return () => { cancelled = true; };
+  }, [user, reloadKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Session timeout: sign out after 30 min of inactivity ─────────────────
   const idleTimerRef = useRef(null);
@@ -5795,19 +5823,61 @@ export default function AidenApp() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (!user) return;
-    loadUserData(user.uid);
-  }, [user]);
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 5000);
+    return () => clearTimeout(t);
+  }, [notice]);
 
-  // ── Firestore helpers ────────────────────────────────────────────────────────
+  // ── Org-aware Firestore paths ────────────────────────────────────────────────
+  // Care data (recipients, appointments, doctors, care changes, medications and
+  // their schedules/logs) lives under the organization when the user belongs to
+  // one, so the whole team — on web or mobile — sees the same records. Personal
+  // data (to-dos, resources) always stays under the user.
+  function orgCol(org, col) {
+    return org?.id
+      ? collection(db, 'organizations', org.id, col)
+      : collection(db, 'users', user.uid, col);
+  }
+  const sharedCol = col => orgCol(orgInfo, col);
+  function sharedDocRef(col, id) {
+    return orgInfo?.id
+      ? doc(db, 'organizations', orgInfo.id, col, String(id))
+      : doc(db, 'users', user.uid, col, String(id));
+  }
+
+  const isViewer = !!orgInfo && orgRole === 'viewer';
+  function notify(text) { setNotice({ text }); }
+  function guardWrite() {
+    if (isViewer) { notify('You have view-only access to this organization.'); return false; }
+    return true;
+  }
+  // A failed write: tell the user, then reload so the screen matches what is saved.
+  function saveFailed(what, e) {
+    console.error(`Error saving ${what}:`, e);
+    notify(`Couldn't save ${what}. Your change was not saved — please try again.`);
+    if (user) loadUserData(user.uid, orgInfo, { quiet: true });
+  }
+  function logActivity(action, entityType, entityName, details = null) {
+    if (!orgInfo?.id || !user) return;
+    addDoc(collection(db, 'organizations', orgInfo.id, 'activity'), {
+      uid: user.uid,
+      userName: user.displayName || user.email || 'Unknown',
+      action, entityType,
+      entityName: entityName || '',
+      recipientName: null,
+      details,
+      createdAt: serverTimestamp(),
+    }).catch(() => {});
+  }
+
   // Business accounts with nothing of their own get one sample recipient and/or
   // one sample to-do (flagged isSample). Existing data is never touched.
-  async function seedBusinessSamples(uid, { needRecipient, needTodo }) {
+  async function seedBusinessSamples(uid, org, { needRecipient, needTodo }) {
     await setDoc(doc(db, 'users', uid), { seeded: true, createdAt: new Date().toISOString() }, { merge: true });
     const batch = writeBatch(db);
     let sampleRecipId = null;
     if (needRecipient) {
-      const ref = doc(collection(db, 'users', uid, 'recipients'));
+      const ref = doc(orgCol(org, 'recipients'));
       sampleRecipId = ref.id;
       batch.set(ref, SAMPLE_RECIPIENT);
     }
@@ -5818,19 +5888,30 @@ export default function AidenApp() {
     await batch.commit();
   }
 
+  // A sample resident is only auto-removed while untouched: once anything is
+  // attached to it, it stays.
+  function sampleInUse(id) {
+    return appointments.some(a => a.recipientId === id)
+      || careChanges.some(c => c.recipientId === id)
+      || medications.some(m => m.recipientId === id)
+      || medSchedules.some(m => m.recipientId === id);
+  }
+
   // Sample records are removed once the user adds their first real one.
   function removeSamples(col, items) {
     if (!user) return;
+    const personal = col === 'logistics' || col === 'resources';
     items.forEach(item => {
-      deleteDoc(doc(db, 'users', user.uid, col, String(item.id))).catch(e => console.error(`Error removing sample ${col}:`, e));
+      const ref = personal ? doc(db, 'users', user.uid, col, String(item.id)) : sharedDocRef(col, item.id);
+      deleteDoc(ref).catch(e => console.error(`Error removing sample ${col}:`, e));
     });
   }
 
-  async function loadUserData(uid) {
-    setDataLoading(true);
+  async function loadUserData(uid, org, { quiet = false } = {}) {
+    if (!quiet) setDataLoading(true);
     try {
       const [checkRecSnap, checkLogSnap, firstUserSnap] = await Promise.all([
-        getDocs(collection(db, 'users', uid, 'recipients')),
+        getDocs(orgCol(org, 'recipients')),
         getDocs(collection(db, 'users', uid, 'logistics')),
         getDoc(doc(db, 'users', uid)),
       ]);
@@ -5843,7 +5924,7 @@ export default function AidenApp() {
         const needRecipient = checkRecSnap.empty;
         const needTodo      = checkLogSnap.empty;
         if (firstUserData.orgId && (needRecipient || needTodo)) {
-          await seedBusinessSamples(uid, { needRecipient, needTodo });
+          await seedBusinessSamples(uid, org, { needRecipient, needTodo });
         } else {
           await setDoc(doc(db, 'users', uid), { seeded: true, createdAt: firstUserData.createdAt || new Date().toISOString() }, { merge: true });
         }
@@ -5877,14 +5958,14 @@ export default function AidenApp() {
       }
 
       const [recSnap, apptSnap, logSnap, docSnap, medSchedSnap, resSnap, chgSnap, medsSnap] = await Promise.all([
-        getDocs(collection(db, 'users', uid, 'recipients')),
-        getDocs(collection(db, 'users', uid, 'appointments')),
+        getDocs(orgCol(org, 'recipients')),
+        getDocs(orgCol(org, 'appointments')),
         getDocs(collection(db, 'users', uid, 'logistics')),
-        getDocs(collection(db, 'users', uid, 'doctors')),
-        getDocs(collection(db, 'users', uid, 'medicationSchedules')),
+        getDocs(orgCol(org, 'doctors')),
+        getDocs(orgCol(org, 'medicationSchedules')),
         getDocs(collection(db, 'users', uid, 'resources')),
-        getDocs(collection(db, 'users', uid, 'careChanges')),
-        getDocs(collection(db, 'users', uid, 'medications')),
+        getDocs(orgCol(org, 'careChanges')),
+        getDocs(orgCol(org, 'medications')),
       ]);
 
       setRecipients(recSnap.docs.map(d => ({ ...d.data(), id: d.id })));
@@ -5897,100 +5978,132 @@ export default function AidenApp() {
       setMedications(medsSnap.docs.map(d => ({ ...d.data(), id: d.id })));
     } catch (e) {
       console.error('Error loading data:', e);
+      if (!quiet) notify("Couldn't load everything. Pull to refresh or reopen the app.");
     }
-    setDataLoading(false);
+    if (!quiet) setDataLoading(false);
   }
 
   // ── Firestore-wired mutations ────────────────────────────────────────────────
   async function updateRecipient(updated) {
+    if (!guardWrite()) return;
     const { id, ...data } = updated;
-    setRecipients(rs => rs.map(r => r.id === id ? updated : r));
-    if (selRecipient?.id === id) setSelRecipient(updated);
+    const wasSample = !!recipients.find(r => r.id === id)?.isSample;
+    // Editing a sample makes it a real record — it must stop being a sample or
+    // adding the next recipient would delete it.
+    const next = { ...updated };
+    if (wasSample) delete next.isSample;
+    setRecipients(rs => rs.map(r => r.id === id ? next : r));
+    if (selRecipient?.id === id) setSelRecipient(next);
     if (user) {
       try {
-        await updateDoc(doc(db, 'users', user.uid, 'recipients', String(id)), data);
-      } catch (e) { console.error('Error updating recipient:', e); }
+        await updateDoc(sharedDocRef('recipients', id), wasSample ? { ...data, isSample: deleteField() } : data);
+        logActivity('updated', 'recipient', updated.name);
+      } catch (e) { saveFailed('your changes', e); }
     }
   }
 
   async function addRecipient(recipData) {
-    const samples = recipients.filter(r => r.isSample);
-    if (samples.length) {
-      setRecipients(prev => prev.filter(r => !r.isSample));
-      removeSamples('recipients', samples);
-    }
-    if (user) {
-      try {
-        const ref = await addDoc(collection(db, 'users', user.uid, 'recipients'), recipData);
-        setRecipients(prev => [...prev, { ...recipData, id: ref.id }]);
-      } catch (e) { console.error('Error adding recipient:', e); }
-    } else {
+    if (!guardWrite()) return false;
+    if (!user) {
       setRecipients(prev => [...prev, { ...recipData, id: String(Date.now()) }]);
+      return true;
     }
+    try {
+      const ref = await addDoc(sharedCol('recipients'), recipData);
+      // Only now that the real record is saved do untouched samples go away
+      const removable = recipients.filter(r => r.isSample && !sampleInUse(r.id));
+      setRecipients(prev => [...prev.filter(r => !removable.some(x => x.id === r.id)), { ...recipData, id: ref.id }]);
+      removeSamples('recipients', removable);
+      logActivity('added', 'recipient', recipData.name);
+      return true;
+    } catch (e) { saveFailed('this care recipient', e); return false; }
   }
 
   async function deleteRecipient(id) {
+    if (!guardWrite()) return;
+    const name = recipients.find(r => r.id === id)?.name;
     setRecipients(prev => prev.filter(r => r.id !== id));
     if (selRecipient?.id === id) setSelRecipient(null);
     if (user) {
       try {
-        await deleteDoc(doc(db, 'users', user.uid, 'recipients', String(id)));
-      } catch (e) { console.error('Error deleting recipient:', e); }
+        await deleteDoc(sharedDocRef('recipients', id));
+        logActivity('deleted', 'recipient', name);
+      } catch (e) { saveFailed('the deletion', e); }
     }
   }
 
   async function updateAppointment(id, updates) {
+    if (!guardWrite()) return;
+    const title = appointments.find(a => a.id === id)?.title;
     setAppointments(prev => prev.map(a => a.id === id ? { ...a, ...updates } : a));
     if (user) {
-      try { await updateDoc(doc(db, 'users', user.uid, 'appointments', String(id)), updates); }
-      catch (e) { console.error('Error updating appointment:', e); }
+      try {
+        await updateDoc(sharedDocRef('appointments', id), updates);
+        logActivity('updated', 'appointment', updates.title || title);
+      } catch (e) { saveFailed('this event', e); }
     }
   }
 
   async function deleteAppointment(id) {
+    if (!guardWrite()) return;
+    const title = appointments.find(a => a.id === id)?.title;
     setAppointments(prev => prev.filter(a => a.id !== id));
     if (user) {
-      try { await deleteDoc(doc(db, 'users', user.uid, 'appointments', String(id))); }
-      catch (e) { console.error('Error deleting appointment:', e); }
+      try {
+        await deleteDoc(sharedDocRef('appointments', id));
+        logActivity('deleted', 'appointment', title);
+      } catch (e) { saveFailed('the deletion', e); }
     }
   }
 
   async function addDoctor(data) {
+    if (!guardWrite()) return;
     if (user) {
       try {
-        const ref = await addDoc(collection(db, 'users', user.uid, 'doctors'), data);
+        const ref = await addDoc(sharedCol('doctors'), data);
         setDoctors(prev => [...prev, { ...data, id: ref.id }]);
-      } catch (e) { console.error('Error adding doctor:', e); }
+        logActivity('added', 'doctor', data.name);
+      } catch (e) { saveFailed('this provider', e); }
     } else {
       setDoctors(prev => [...prev, { ...data, id: String(Date.now()) }]);
     }
   }
 
   async function updateDoctor(id, changes) {
+    if (!guardWrite()) return;
+    const name = doctors.find(d => d.id === id)?.name;
     setDoctors(prev => prev.map(d => d.id === id ? { ...d, ...changes } : d));
     if (user) {
-      try { await updateDoc(doc(db, 'users', user.uid, 'doctors', String(id)), changes); }
-      catch (e) { console.error('Error updating doctor:', e); }
+      try {
+        await updateDoc(sharedDocRef('doctors', id), changes);
+        logActivity('updated', 'doctor', changes.name || name);
+      } catch (e) { saveFailed('this provider', e); }
     }
   }
 
   async function deleteDoctor(id) {
+    if (!guardWrite()) return;
+    const name = doctors.find(d => d.id === id)?.name;
     setDoctors(prev => prev.filter(d => d.id !== id));
     if (user) {
-      try { await deleteDoc(doc(db, 'users', user.uid, 'doctors', String(id))); }
-      catch (e) { console.error('Error deleting doctor:', e); }
+      try {
+        await deleteDoc(sharedDocRef('doctors', id));
+        logActivity('deleted', 'doctor', name);
+      } catch (e) { saveFailed('the deletion', e); }
     }
   }
 
   async function handleAddAppointments(newAppts) {
+    if (!guardWrite()) return;
     if (user) {
       try {
         const added = await Promise.all(
-          newAppts.map(({ id: _id, ...appt }) => addDoc(collection(db, 'users', user.uid, 'appointments'), appt))
+          newAppts.map(({ id: _id, ...appt }) => addDoc(sharedCol('appointments'), appt))
         );
         const withIds = added.map((ref, i) => ({ ...newAppts[i], id: ref.id }));
         setAppointments(prev => [...prev, ...withIds]);
-      } catch (e) { console.error('Error adding appointments:', e); }
+        newAppts.forEach(a => logActivity('added', 'appointment', a.title));
+      } catch (e) { saveFailed('these events', e); }
     } else {
       setAppointments(prev => [...prev, ...newAppts]);
     }
@@ -6025,40 +6138,47 @@ export default function AidenApp() {
 
   // ── Care changes CRUD ────────────────────────────────────────────────────────
   async function addCareChange(data) {
+    if (!guardWrite()) return;
     if (user) {
       try {
-        const ref = await addDoc(collection(db, 'users', user.uid, 'careChanges'), data);
+        const ref = await addDoc(sharedCol('careChanges'), data);
         setCareChanges(prev => [{ ...data, id: ref.id }, ...prev]);
-      } catch (e) { console.error('Error adding care change:', e); }
+        logActivity('added', 'careChange', data.title);
+      } catch (e) { saveFailed('this care change', e); }
     } else {
       setCareChanges(prev => [{ ...data, id: String(Date.now()) }, ...prev]);
     }
   }
   async function deleteCareChange(id) {
+    if (!guardWrite()) return;
+    const title = careChanges.find(c => c.id === id)?.title;
     setCareChanges(prev => prev.filter(c => c.id !== id));
     if (user) {
-      try { await deleteDoc(doc(db, 'users', user.uid, 'careChanges', String(id))); }
-      catch (e) { console.error('Error deleting care change:', e); }
+      try {
+        await deleteDoc(sharedDocRef('careChanges', id));
+        logActivity('deleted', 'careChange', title);
+      } catch (e) { saveFailed('the deletion', e); }
     }
   }
 
   // ── Medication schedule CRUD ─────────────────────────────────────────────────
   async function saveMedSchedule(data) {
+    if (!guardWrite()) return;
     // data = { recipientId, medicationName, times[], enabled }
     // Upsert: if a schedule already exists for this recipient+medication, update it; else create
     const existing = medSchedules.find(s => s.recipientId === data.recipientId && s.medicationName === data.medicationName);
     if (existing) {
       setMedSchedules(prev => prev.map(s => s.id === existing.id ? { ...s, ...data } : s));
       if (user) {
-        try { await updateDoc(doc(db, 'users', user.uid, 'medicationSchedules', existing.id), data); }
-        catch (e) { console.error('Error updating med schedule:', e); }
+        try { await updateDoc(sharedDocRef('medicationSchedules', existing.id), data); }
+        catch (e) { saveFailed('this medication schedule', e); }
       }
     } else {
       if (user) {
         try {
-          const ref = await addDoc(collection(db, 'users', user.uid, 'medicationSchedules'), { ...data, createdAt: new Date().toISOString() });
+          const ref = await addDoc(sharedCol('medicationSchedules'), { ...data, createdAt: new Date().toISOString() });
           setMedSchedules(prev => [...prev, { ...data, id: ref.id, createdAt: new Date().toISOString() }]);
-        } catch (e) { console.error('Error adding med schedule:', e); }
+        } catch (e) { saveFailed('this medication schedule', e); }
       } else {
         setMedSchedules(prev => [...prev, { ...data, id: String(Date.now()), createdAt: new Date().toISOString() }]);
       }
@@ -6066,10 +6186,11 @@ export default function AidenApp() {
   }
 
   async function deleteMedSchedule(id) {
+    if (!guardWrite()) return;
     setMedSchedules(prev => prev.filter(s => s.id !== id));
     if (user) {
-      try { await deleteDoc(doc(db, 'users', user.uid, 'medicationSchedules', id)); }
-      catch (e) { console.error('Error deleting med schedule:', e); }
+      try { await deleteDoc(sharedDocRef('medicationSchedules', id)); }
+      catch (e) { saveFailed('the deletion', e); }
     }
   }
 
@@ -6105,41 +6226,54 @@ export default function AidenApp() {
   }
 
   async function logMedication(scheduleId, recipientId, medicationName, note = '') {
-    const entry = { scheduleId, recipientId, medicationName, note, administeredAt: new Date() };
+    if (!guardWrite()) return;
+    // Who gave it matters when a whole team shares the chart
+    const entry = { scheduleId, recipientId, medicationName, note, administeredAt: new Date(), loggedBy: user?.uid || null, loggedByName: user?.displayName || user?.email || null };
     if (user) {
-      try { await addDoc(collection(db, 'users', user.uid, 'medicationLogs'), { ...entry, administeredAt: new Date() }); }
-      catch (e) { console.error('Error logging medication:', e); }
+      try {
+        await addDoc(sharedCol('medicationLogs'), entry);
+        logActivity('logged', 'medication', medicationName);
+      } catch (e) { saveFailed('this dose', e); }
     }
   }
 
   // ── Medications CRUD ────────────────────────────────────────────────────────
   async function addMedication(data) {
-    const tempId = `temp_${Date.now()}`;
+    if (!guardWrite()) return;
+    const tempId = `temp_${crypto.randomUUID()}`;
     const entry  = { ...data, active: true, createdAt: new Date().toISOString() };
     setMedications(prev => [...prev, { ...entry, id: tempId }]);
     if (user) {
       try {
-        const ref = await addDoc(collection(db, 'users', user.uid, 'medications'), entry);
+        const ref = await addDoc(sharedCol('medications'), entry);
         setMedications(prev => prev.map(m => m.id === tempId ? { ...m, id: ref.id } : m));
+        logActivity('added', 'medication', data.name);
       } catch (e) {
-        console.error('Error adding medication:', e);
         setMedications(prev => prev.filter(m => m.id !== tempId));
+        saveFailed('this medication', e);
       }
     }
   }
   async function updateMedication(updated) {
+    if (!guardWrite()) return;
     const { id, ...data } = updated;
     setMedications(prev => prev.map(m => m.id === id ? { ...m, ...data } : m));
     if (user) {
-      try { await updateDoc(doc(db, 'users', user.uid, 'medications', id), data); }
-      catch (e) { console.error('Error updating medication:', e); }
+      try {
+        await updateDoc(sharedDocRef('medications', id), data);
+        logActivity('updated', 'medication', updated.name);
+      } catch (e) { saveFailed('this medication', e); }
     }
   }
   async function deleteMedication(id) {
+    if (!guardWrite()) return;
+    const name = medications.find(m => m.id === id)?.name;
     setMedications(prev => prev.filter(m => m.id !== id));
     if (user) {
-      try { await deleteDoc(doc(db, 'users', user.uid, 'medications', id)); }
-      catch (e) { console.error('Error deleting medication:', e); }
+      try {
+        await deleteDoc(sharedDocRef('medications', id));
+        logActivity('deleted', 'medication', name);
+      } catch (e) { saveFailed('the deletion', e); }
     }
   }
   function toggleMedLog(key, dateStr) {
@@ -6231,7 +6365,22 @@ export default function AidenApp() {
 
   if (!user) return <AuthScreen />;
 
-  if (dataLoading) return <SplashScreen subtitle="Setting up your account…" />;
+  if (orgError) {
+    return (
+      <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 32, background: C.bg, fontFamily: sans }}>
+        <div style={{ textAlign: 'center', maxWidth: 320 }}>
+          <p style={{ fontSize: 18, fontWeight: 700, color: C.text, marginBottom: 8 }}>We couldn't load your organization</p>
+          <p style={{ fontSize: 14, color: C.muted, lineHeight: 1.6, marginBottom: 20 }}>
+            Your team's records aren't being shown so nothing gets saved to the wrong place. Check your connection and try again.
+          </p>
+          <button onClick={() => setReloadKey(k => k + 1)} style={{ width: '100%', background: C.roseDark, color: '#fff', border: 'none', borderRadius: 12, padding: '13px 0', fontSize: 15, fontWeight: 700, cursor: 'pointer', marginBottom: 10 }}>Try again</button>
+          <button onClick={() => signOut(auth)} style={{ width: '100%', background: 'none', color: C.muted, border: 'none', padding: '10px 0', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>Sign out</button>
+        </div>
+      </div>
+    );
+  }
+
+  if (dataLoading || !orgResolved) return <SplashScreen subtitle="Setting up your account…" />;
 
   // ── Render ───────────────────────────────────────────────────────────────────
   function renderContent() {
@@ -6260,6 +6409,12 @@ export default function AidenApp() {
         button { font-family: inherit; }
         ::-webkit-scrollbar { width: 0; }
       `}</style>
+
+      {notice && (
+        <div role="alert" onClick={() => setNotice(null)} style={{ position: 'fixed', top: 'calc(env(safe-area-inset-top, 0px) + 10px)', left: 12, right: 12, zIndex: 2000, background: '#2c2018', color: '#fff', borderRadius: 14, padding: '12px 16px', fontSize: 13, fontWeight: 600, lineHeight: 1.5, boxShadow: '0 8px 30px rgba(0,0,0,0.25)' }}>
+          {notice.text}
+        </div>
+      )}
 
       {/* Safe-area top spacer — always present so no view slides under the status bar */}
       <div style={{ height: "env(safe-area-inset-top, 0px)", background: GRAD, flexShrink: 0 }} />
