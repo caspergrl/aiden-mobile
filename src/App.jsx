@@ -1811,6 +1811,7 @@ function MedSheet({ initial, recipientId, recipients, onSave, onDelete, onClose 
           <p style={{ fontSize:11, fontWeight:700, color:C.mutedLight, letterSpacing:0.8, textTransform:'uppercase', fontFamily:sans, marginBottom:6 }}>Frequency</p>
           <select value={form.frequency} onChange={e => set('frequency', e.target.value)}
             style={{ width:'100%', background:'#f7f5f2', border:`1px solid ${C.border}`, borderRadius:10, padding:'10px 12px', fontSize:14, fontFamily:sans, color:C.text, outline:'none', boxSizing:'border-box' }}>
+            {!form.frequency && <option value="">Not specified</option>}
             {MED_FREQUENCIES.map(f => <option key={f} value={f}>{f}</option>)}
           </select>
         </div>
@@ -1872,17 +1873,20 @@ function TodayMedsView({ medications, recipients, medLog, onToggle, onBack }) {
   const doses = [];
   for (const med of active) {
     const r = recipients.find(x => x.id === med.recipientId);
-    (med.times || ['8:00 AM']).forEach((time, ti) => {
+    // A medication with no time recorded (e.g. brought over from the web app) still
+    // appears — under "Any time" — rather than being invented at 8 AM or left out.
+    const slots = med.times?.length ? med.times : (Array.isArray(med.times) ? [''] : ['8:00 AM']);
+    slots.forEach((time, ti) => {
       const key = `${med.id}:${ti}`;
-      doses.push({ med, r, time, ti, key, status: log[key] || 'pending', mins: timeToMins(time) });
+      doses.push({ med, r, time: time || 'No time set', ti, key, status: log[key] || 'pending', mins: time ? timeToMins(time) : 99999 });
     });
   }
   doses.sort((a, b) => a.mins - b.mins);
 
-  const groups = ['Morning','Afternoon','Evening','Bedtime'];
+  const groups = ['Morning','Afternoon','Evening','Bedtime','Any time'];
   const grouped = {};
   for (const d of doses) {
-    const p = minsToTimePeriod(d.mins);
+    const p = d.mins === 99999 ? 'Any time' : minsToTimePeriod(d.mins);
     (grouped[p] = grouped[p] || []).push(d);
   }
 
@@ -2029,7 +2033,7 @@ function HomeTab({ recipients, appointments, logistics, medications, medLog, onG
         const active = medications.filter(m => m.active !== false);
         const doses = [];
         for (const med of active) {
-          (med.times || ['8:00 AM']).forEach((_, ti) => { doses.push(`${med.id}:${ti}`); });
+          (med.times?.length ? med.times : (Array.isArray(med.times) ? [''] : ['8:00 AM'])).forEach((_, ti) => { doses.push(`${med.id}:${ti}`); });
         }
         const taken   = doses.filter(k => log[k] === 'taken').length;
         const total   = doses.length;
