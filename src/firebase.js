@@ -1,9 +1,10 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, setPersistence, browserLocalPersistence } from 'firebase/auth';
+import { getAuth, initializeAuth, indexedDBLocalPersistence, setPersistence, browserLocalPersistence } from 'firebase/auth';
+import { Capacitor } from '@capacitor/core';
 import { getFirestore } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 
-const firebaseConfig = {
+const prodConfig = {
   apiKey: "AIzaSyC5eqRAZ5DXKjssZnYEPWHaKoThksQuEMY",
   authDomain: "aidencare.co",
   projectId: "aiden-12acb",
@@ -13,9 +14,27 @@ const firebaseConfig = {
   // measurementId removed — Google Analytics not used and sends data to Google servers
 };
 
+// `vite` dev server only: a gitignored .env.development.local can point the app at
+// the dev project so nothing typed while testing touches production. Production
+// builds (`vite build`) always use prodConfig.
+const env = import.meta.env;
+const devOverride = env.DEV && env.VITE_FIREBASE_PROJECT_ID ? {
+  apiKey: env.VITE_FIREBASE_API_KEY,
+  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN,
+  projectId: env.VITE_FIREBASE_PROJECT_ID,
+  storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  appId: env.VITE_FIREBASE_APP_ID,
+} : null;
+const firebaseConfig = devOverride || prodConfig;
+
 const app = initializeApp(firebaseConfig);
-export const auth = getAuth(app);
-// browserLocalPersistence keeps the user signed in across refreshes
-setPersistence(auth, browserLocalPersistence).catch(console.error);
+// Inside the native app, getAuth() also loads the browser popup/redirect helper,
+// which can't load from the app's own origin and leaves sign-in hanging. Native
+// starts auth without it; both settings keep the user signed in across restarts.
+export const auth = Capacitor.isNativePlatform()
+  ? initializeAuth(app, { persistence: indexedDBLocalPersistence })
+  : getAuth(app);
+if (!Capacitor.isNativePlatform()) setPersistence(auth, browserLocalPersistence).catch(console.error);
 export const db = getFirestore(app);
 export const storage = getStorage(app);

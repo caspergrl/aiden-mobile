@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, sendEmailVerification } from 'firebase/auth';
 import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from './firebase';
-import { C, serif, sans } from '@shared/theme';
+import { C, serif, sans } from './theme';
 import { sendBrandedVerification } from './sendVerification';
 import { useFieldErrors, FieldError, ERROR_RED, requiredError, emailError, firstError } from './validation';
 
@@ -152,32 +152,33 @@ export default function AuthScreen() {
             </clipPath>
           </defs>
         </svg>
-        <p style={{ fontSize: 13, color: '#b4aca2', fontFamily: sans, marginTop: 8, letterSpacing: 0.3 }}>your caregiving companion</p>
+        <p style={{ fontSize: 14, color: '#71656B', fontFamily: sans, marginTop: 8, letterSpacing: 0.3 }}>your caregiving companion</p>
       </div>
 
-      {/* Audience toggle */}
-      {mode !== 'forgot' && (
+      {/* Audience toggle — only when creating an account. At sign-in the account
+          itself says whether it belongs to a business. */}
+      {mode === 'signup' && (
         <div style={{ display: 'flex', background: '#f0ebe5', borderRadius: 12, padding: 3, marginBottom: 28, width: '100%', maxWidth: 360 }}>
           {[{ key: 'individuals', label: 'For individuals' }, { key: 'businesses', label: 'For businesses' }].map(({ key, label }) => (
             <button key={key} onClick={() => setAudience(key)}
-              style={{ flex: 1, padding: '9px 0', borderRadius: 9, border: 'none', background: audience === key ? '#fff' : 'transparent', color: audience === key ? '#26201a' : '#8a8076', fontFamily: sans, fontSize: 13, fontWeight: 700, cursor: 'pointer', transition: 'all 0.15s', boxShadow: audience === key ? '0 1px 4px rgba(80,40,20,0.1)' : 'none' }}
+              style={{ flex: 1, padding: '9px 0', borderRadius: 9, border: 'none', background: audience === key ? '#fff' : 'transparent', color: audience === key ? '#26201a' : '#71656B', fontFamily: sans, fontSize: 14, fontWeight: 700, cursor: 'pointer', transition: 'all 0.15s', boxShadow: audience === key ? '0 1px 4px rgba(80,40,20,0.1)' : 'none' }}
             >{label}</button>
           ))}
         </div>
       )}
 
       {/* Audience context note */}
-      {mode !== 'forgot' && audience === 'businesses' && (
+      {mode === 'signup' && audience === 'businesses' && (
         <div style={{ width: '100%', maxWidth: 360, background: '#edf3fe', borderRadius: 12, padding: '12px 14px', marginBottom: 20, border: '1px solid #c0d0f0' }}>
-          <p style={{ fontSize: 13, fontWeight: 700, color: '#2a4a8a', fontFamily: sans, marginBottom: 2 }}>For care facilities & agencies</p>
-          <p style={{ fontSize: 12, color: '#4a6aaa', fontFamily: sans, lineHeight: 1.55 }}>
-            Sign up or sign in below. After signing in, go to <strong>Account → Upgrade to Business</strong> to set up your organisation and invite your team.
+          <p style={{ fontSize: 14, fontWeight: 700, color: '#2a4a8a', fontFamily: sans, marginBottom: 2 }}>For care facilities & agencies</p>
+          <p style={{ fontSize: 13, color: '#4a6aaa', fontFamily: sans, lineHeight: 1.55 }}>
+            Sign up below. After signing in, go to <strong>Account → Upgrade to Business</strong> to set up your organisation and invite your team.
           </p>
         </div>
       )}
-      {mode !== 'forgot' && audience === 'individuals' && (
+      {mode === 'signup' && audience === 'individuals' && (
         <div style={{ width: '100%', maxWidth: 360, marginBottom: 8 }}>
-          <p style={{ fontSize: 12, color: '#b4aca2', fontFamily: sans, textAlign: 'center', lineHeight: 1.5 }}>
+          <p style={{ fontSize: 13, color: '#71656B', fontFamily: sans, textAlign: 'center', lineHeight: 1.5 }}>
             Up to 3 care recipients, all features free
           </p>
         </div>
@@ -190,21 +191,21 @@ export default function AuthScreen() {
         {mode === 'forgot' ? (
           <>
             <p style={{ fontSize: 20, fontWeight: 700, color: '#26201a', fontFamily: sans, marginBottom: 6 }}>Reset your password</p>
-            <p style={{ fontSize: 13, color: '#8a8076', fontFamily: sans, marginBottom: 24, lineHeight: 1.6 }}>
+            <p style={{ fontSize: 14, color: '#71656B', fontFamily: sans, marginBottom: 24, lineHeight: 1.6 }}>
               Enter your email and we'll send you a link to reset your password.
             </p>
 
             {resetSent ? (
               <div style={{ background: '#f0f7f4', border: '1px solid #8ab5a080', borderRadius: 12, padding: '14px 16px', marginBottom: 20 }}>
-                <p style={{ fontSize: 14, color: '#3a6e58', fontFamily: sans, fontWeight: 600, marginBottom: 4 }}>Check your inbox</p>
-                <p style={{ fontSize: 13, color: '#5a8e78', fontFamily: sans, lineHeight: 1.6 }}>
+                <p style={{ fontSize: 15, color: '#3a6e58', fontFamily: sans, fontWeight: 600, marginBottom: 4 }}>Check your inbox</p>
+                <p style={{ fontSize: 14, color: '#41705C', fontFamily: sans, lineHeight: 1.6 }}>
                   A password reset link has been sent to <strong>{email}</strong>. Check your spam folder if you don't see it.
                 </p>
               </div>
             ) : (
               <>
                 <div style={{ marginBottom: 16 }}>
-                  <p style={{ fontSize: 11, fontWeight: 700, color: '#b4aca2', fontFamily: sans, letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 8 }}>Email</p>
+                  <p style={{ fontSize: 12, fontWeight: 700, color: '#71656B', fontFamily: sans, letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 8 }}>Email</p>
                   <input
                     type="email"
                     value={email}
@@ -218,7 +219,7 @@ export default function AuthScreen() {
                 </div>
 
                 {error && (
-                  <p style={{ fontSize: 12, color: '#904848', fontFamily: sans, marginBottom: 12, padding: '8px 12px', background: '#fdf6f5', borderRadius: 8 }}>{error}</p>
+                  <p style={{ fontSize: 13, color: '#904848', fontFamily: sans, marginBottom: 12, padding: '8px 12px', background: '#fdf6f5', borderRadius: 8 }}>{error}</p>
                 )}
 
                 <button
@@ -233,7 +234,7 @@ export default function AuthScreen() {
 
             <button
               onClick={goToSignIn}
-              style={{ width: '100%', background: 'none', border: 'none', marginTop: 20, color: '#8a8076', fontFamily: sans, fontSize: 13, cursor: 'pointer' }}
+              style={{ width: '100%', background: 'none', border: 'none', marginTop: 20, color: '#71656B', fontFamily: sans, fontSize: 14, cursor: 'pointer' }}
             >
               ← <span style={{ color: '#904848', fontWeight: 700 }}>Back to sign in</span>
             </button>
@@ -246,7 +247,7 @@ export default function AuthScreen() {
             </p>
 
             <div style={{ marginBottom: 16 }}>
-              <p style={{ fontSize: 11, fontWeight: 700, color: '#b4aca2', fontFamily: sans, letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 8 }}>Email</p>
+              <p style={{ fontSize: 12, fontWeight: 700, color: '#71656B', fontFamily: sans, letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 8 }}>Email</p>
               <input
                 type="email"
                 value={email}
@@ -259,7 +260,7 @@ export default function AuthScreen() {
             </div>
 
             <div style={{ marginBottom: 4 }}>
-              <p style={{ fontSize: 11, fontWeight: 700, color: '#b4aca2', fontFamily: sans, letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 8 }}>Password</p>
+              <p style={{ fontSize: 12, fontWeight: 700, color: '#71656B', fontFamily: sans, letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 8 }}>Password</p>
               <input
                 type="password"
                 value={password}
@@ -275,7 +276,7 @@ export default function AuthScreen() {
               <div style={{ textAlign: 'right', marginBottom: 4 }}>
                 <button
                   onClick={goToForgot}
-                  style={{ background: 'none', border: 'none', color: '#904848', fontFamily: sans, fontSize: 12, fontWeight: 600, cursor: 'pointer', padding: '6px 0' }}
+                  style={{ background: 'none', border: 'none', color: '#904848', fontFamily: sans, fontSize: 13, fontWeight: 600, cursor: 'pointer', padding: '6px 0' }}
                 >
                   Forgot password?
                 </button>
@@ -283,7 +284,7 @@ export default function AuthScreen() {
             )}
 
             {error && (
-              <p style={{ fontSize: 12, color: '#904848', fontFamily: sans, marginBottom: 12, padding: '8px 12px', background: '#fdf6f5', borderRadius: 8, marginTop: 8 }}>{error}</p>
+              <p style={{ fontSize: 13, color: '#904848', fontFamily: sans, marginBottom: 12, padding: '8px 12px', background: '#fdf6f5', borderRadius: 8, marginTop: 8 }}>{error}</p>
             )}
 
             <button
@@ -296,7 +297,7 @@ export default function AuthScreen() {
 
             <button
               onClick={() => { setMode(m => m === 'signin' ? 'signup' : 'signin'); setError(''); resetErrors(); setServerErr({ field: null, msg: '' }); }}
-              style={{ width: '100%', background: 'none', border: 'none', marginTop: 20, color: '#8a8076', fontFamily: sans, fontSize: 13, cursor: 'pointer' }}
+              style={{ width: '100%', background: 'none', border: 'none', marginTop: 20, color: '#71656B', fontFamily: sans, fontSize: 14, cursor: 'pointer' }}
             >
               {mode === 'signin' ? "Don't have an account? " : 'Already have an account? '}
               <span style={{ color: '#904848', fontWeight: 700 }}>{mode === 'signin' ? 'Create one' : 'Sign in'}</span>

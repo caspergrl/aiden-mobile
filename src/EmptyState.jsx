@@ -1,5 +1,5 @@
 import { Plus } from 'lucide-react';
-import { C, serif } from '@shared/theme';
+import { C, serif } from './theme';
 
 // ─── Empty states ──────────────────────────────────────────────────────────────
 // One look for "there's nothing here yet": a soft illustration, a serif
@@ -72,19 +72,19 @@ export default function EmptyState({
         {title}
       </h2>
       {body && (
-        <p style={{ fontSize: lg ? 15 : 13, color: C.muted, lineHeight: 1.65, maxWidth: lg ? 380 : 320, margin: `0 auto ${note ? 12 : (lg ? 32 : 16)}px` }}>
+        <p style={{ fontSize: lg ? 16 : 14, color: C.muted, lineHeight: 1.65, maxWidth: lg ? 380 : 320, margin: `0 auto ${note ? 12 : (lg ? 32 : 16)}px` }}>
           {body}
         </p>
       )}
       {note && (
-        <p style={{ fontSize: lg ? 13 : 12, color: C.mutedLight, marginBottom: lg ? 32 : 16 }}>{note}</p>
+        <p style={{ fontSize: lg ? 14 : 13, color: C.mutedLight, marginBottom: lg ? 32 : 16 }}>{note}</p>
       )}
       {actionLabel && onAction && (
         <button
           onClick={onAction}
           style={lg
             ? { display: 'inline-flex', alignItems: 'center', gap: 8, background: C.rose, color: '#fff', border: 'none', borderRadius: 14, padding: '13px 28px', fontSize: 15, fontWeight: 700, cursor: 'pointer', boxShadow: '0 4px 16px rgba(200,92,85,0.3)' }
-            : { display: 'inline-flex', alignItems: 'center', gap: 6, background: C.rose, color: '#fff', border: 'none', borderRadius: 12, padding: '9px 18px', fontSize: 13, fontWeight: 700, cursor: 'pointer', boxShadow: '0 3px 10px rgba(200,92,85,0.25)' }}
+            : { display: 'inline-flex', alignItems: 'center', gap: 6, background: C.rose, color: '#fff', border: 'none', borderRadius: 12, padding: '9px 18px', fontSize: 14, fontWeight: 700, cursor: 'pointer', boxShadow: '0 3px 10px rgba(200,92,85,0.25)' }}
         >
           {ActionIcon && <ActionIcon size={lg ? 16 : 14} />} {actionLabel}
         </button>
@@ -92,7 +92,7 @@ export default function EmptyState({
       {features?.length > 0 && (
         <div style={{ display: 'flex', justifyContent: 'center', gap: lg ? 32 : 18, marginTop: lg ? 36 : 20, flexWrap: 'wrap' }}>
           {features.map(label => (
-            <span key={label} style={{ fontSize: lg ? 13 : 12, color: C.muted, fontWeight: 500 }}>{label}</span>
+            <span key={label} style={{ fontSize: lg ? 14 : 13, color: C.muted, fontWeight: 500 }}>{label}</span>
           ))}
         </div>
       )}
