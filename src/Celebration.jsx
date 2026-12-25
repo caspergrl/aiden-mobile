@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Plus } from 'lucide-react';
-import { C, serif } from '@shared/theme';
+import { C, serif } from './theme';
 
 // ─── To-do list completion ─────────────────────────────────────────────────────
 
@@ -87,12 +87,12 @@ export function TodoDone({ count, onAdd, size = 'lg' }) {
       <h2 style={{ fontFamily: serif, fontSize: lg ? 24 : 19, color: C.text, marginBottom: 8, letterSpacing: -0.3 }}>
         You did it!
       </h2>
-      <p style={{ fontSize: lg ? 15 : 13, color: C.muted, lineHeight: 1.65, maxWidth: 360, margin: '0 auto 24px' }}>
+      <p style={{ fontSize: lg ? 16 : 14, color: C.muted, lineHeight: 1.65, maxWidth: 360, margin: '0 auto 24px' }}>
         {count > 1 ? `All ${count} items are checked off.` : 'Your list is checked off.'} That's a real weight off — take a moment for yourself.
       </p>
       {onAdd && (
         <button onClick={onAdd}
-          style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: C.roseLight, color: C.roseDark, border: 'none', borderRadius: 12, padding: '9px 18px', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: C.roseLight, color: C.roseDark, border: 'none', borderRadius: 12, padding: '9px 18px', fontSize: 14, fontWeight: 700, cursor: 'pointer' }}>
           <Plus size={14} /> Add another item
         </button>
       )}

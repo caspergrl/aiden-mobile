@@ -1,3 +1,15 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Design tokens */
+:root { --color-warning: #F6D886; }
+
+/* 16px in form fields, so iOS does not zoom the page on focus */
+input, select, textarea { font-size: 16px !important; }
+
+/* Initials repeat a name shown beside them, and their circles do not grow */
+.initials, .initials * { -webkit-text-size-adjust: 100% !important; }
+
+/* At large text sizes six tab labels cannot share one row */
+html[data-large-text] .tabbar { display: grid !important; grid-template-columns: repeat(3, 1fr); }
