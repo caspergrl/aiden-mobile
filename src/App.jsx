@@ -6084,7 +6084,12 @@ export default function AidenApp() {
         if (firstUserData.orgId && (needRecipient || needTodo)) {
           await seedBusinessSamples(uid, org, { needRecipient, needTodo });
         } else {
-          await setDoc(doc(db, 'users', uid), { seeded: true, createdAt: firstUserData.createdAt || new Date().toISOString() }, { merge: true });
+          // Keep an existing sign-up date. Right after sign-up it can still read as
+          // null while the server fills it in, so check for the field, not its value.
+          await setDoc(doc(db, 'users', uid), {
+            seeded: true,
+            ...('createdAt' in firstUserData ? {} : { createdAt: new Date().toISOString() }),
+          }, { merge: true });
         }
       }
 

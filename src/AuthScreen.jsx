@@ -61,16 +61,24 @@ export default function AuthScreen() {
           createUserWithEmailAndPassword(auth, email.trim(), password),
           timeout,
         ]);
+        // Save the profile BEFORE anything else writes to this document (the
+        // email function, and the first data load in App.jsx). The security rules
+        // only let role/status be set when the document is created, so a later
+        // save is rejected. A failure in either step must not stop the other.
+        try {
+          await setDoc(doc(db, 'users', u.uid), {
+            uid: u.uid, email: u.email, name: '',
+            role: 'user', status: 'active', createdAt: serverTimestamp(),
+          });
+        } catch (perr) {
+          console.error('Saving the new profile failed:', perr?.code, perr?.message);
+        }
         // Same verification email the web app sends (the link opens aidencare.co)
         try {
           await sendBrandedVerification(u);
         } catch (verr) {
           console.error('Verification email failed:', verr?.code, verr?.message);
         }
-        await setDoc(doc(db, 'users', u.uid), {
-          uid: u.uid, email: u.email, name: '',
-          role: 'user', status: 'active', createdAt: serverTimestamp(),
-        });
       }
     } catch (e) {
       const msgs = {
