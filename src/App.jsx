@@ -11,7 +11,8 @@ import { getFunctions, httpsCallable } from 'firebase/functions';
 import { CARE_TEAM_ROLES, isSharedWithAll, memberRecipientIds, memberAppliesTo, sharingFields, withoutRecipient, sharingLabel } from './careTeam';
 import { Confetti, TodoDone } from './Celebration';
 import DoseConfirmed from './DoseConfirmed';
-import { useFieldErrors, FieldError, errBorder, ERROR_RED, requiredError, phoneError, emailError, urlError, firstError } from './validation';
+import { US_STATES, parseAddress, addressParts, addressRecord } from './address';
+import { useFieldErrors, FieldError, errBorder, ERROR_RED, requiredError, phoneError, emailError, zipError, urlError, firstError } from './validation';
 import { auth, db, storage } from './firebase';
 import { onAuthStateChanged, signOut, updateProfile, sendPasswordResetEmail } from 'firebase/auth';
 import { collection, doc, getDocs, getDoc, addDoc, updateDoc, deleteDoc, setDoc, writeBatch, query, where, serverTimestamp, deleteField, onSnapshot } from 'firebase/firestore';
@@ -1412,7 +1413,7 @@ function NotificationSettingsSheet({ role, phone, reminderMethods, onSave, onClo
 // ─── PLACES AUTOCOMPLETE INPUT ────────────────────────────────────────────────
 const MAPS_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
 
-function PlacesInput({ value, onChange, placeholder, style }) {
+function PlacesInput({ value, onChange, onSelect, placeholder, style }) {
   const [suggestions, setSuggestions] = useState([]);
   const [open, setOpen]               = useState(false);
   const [userPos, setUserPos]         = useState(null);
@@ -1469,7 +1470,7 @@ function PlacesInput({ value, onChange, placeholder, style }) {
   }
 
   function select(text) {
-    onChange(text);
+    (onSelect || onChange)(text);
     setSuggestions([]);
     setOpen(false);
   }
@@ -2214,19 +2215,22 @@ function HomeTab({ user, recipients, appointments, logistics, medications, medLo
 
 function RecipientsPage({ recipients, onSelect, onBack, onAdd, onDelete }) {
   const [showAdd, setShowAdd] = useState(false);
-  const BLANK_RECIP = { name: "", nickname: "", birthdate: "", relationship: "", address: "", facilityType: null, conditions: [], medications: [], insurancePlans: [], notes: "", importantNumbers: [], photo: null, mobility: [] };
+  const BLANK_RECIP = { name: "", nickname: "", birthdate: "", relationship: "", email: "", phone: "", street: "", city: "", state: "", zip: "", facilityType: null, conditions: [], medications: [], insurancePlans: [], notes: "", importantNumbers: [], photo: null, mobility: [] };
   const [form, setForm] = useState(BLANK_RECIP);
   const [saving, setSaving] = useState(false);
 
   const { errors: addErrors, check: checkAdd, reset: resetAddErrors } = useFieldErrors(sub => ({
     name:      requiredError(form.name, 'Full name', sub),
     birthdate: requiredError(form.birthdate, 'Date of birth', sub),
-    address:   requiredError(form.address, 'Address', sub),
+    email:     emailError(form.email, sub),
+    phone:     phoneError(form.phone, sub),
+    street:    requiredError(form.street, 'Street address', sub),
+    zip:       zipError(form.zip, sub),
   }));
   async function handleAdd() {
     if (!checkAdd()) return;
     setSaving(true);
-    await onAdd({ ...form });
+    await onAdd({ ...form, email: form.email.trim(), phone: form.phone.trim(), ...addressRecord(form) });
     setSaving(false);
     setShowAdd(false);
     setForm(BLANK_RECIP);
@@ -2301,10 +2305,7 @@ function RecipientsPage({ recipients, onSelect, onBack, onAdd, onDelete }) {
                 <EditInput value={form.nickname} onChange={v => setForm(f => ({ ...f, nickname: v }))} placeholder="Nickname" />
                 <EditInput value={form.relationship} onChange={v => setForm(f => ({ ...f, relationship: v }))} placeholder="Relationship" />
               </div>
-              <div>
-                <p style={{ fontSize: 12, color: C.muted, fontFamily: sans, marginBottom: 4 }}>Home / facility address *</p>
-                <PlacesInput value={form.address} onChange={v => setForm(f => ({ ...f, address: v }))} placeholder="Start typing an address…" style={{ width: "100%", background: "#f7f5f2", border: `1px solid ${C.border}`, borderRadius: 10, padding: "8px 12px", fontSize: 14, fontFamily: sans, color: C.text, outline: "none", boxSizing: "border-box", ...errBorder(addErrors.address) }} /><FieldError msg={addErrors.address} />
-              </div>
+              <RecipientInfoFields values={form} onChange={u => setForm(f => ({ ...f, ...u }))} errors={addErrors} />
               <div>
                 <p style={{ fontSize: 12, color: C.muted, fontFamily: sans, marginBottom: 6 }}>Is {form.name.trim() || "this person"} at a care facility?</p>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
@@ -2353,6 +2354,63 @@ function RecipientsPage({ recipients, onSelect, onBack, onAdd, onDelete }) {
 }
 
 // ─── RECIPIENT PROFILE ─────────────────────────────────────────────────────────
+
+// Contact and address fields, shared by both add forms and the profile editor
+function RecipientInfoFields({ values, onChange, errors = {} }) {
+  const field = { width: "100%", background: "#f7f5f2", border: `1px solid ${C.border}`, borderRadius: 10, padding: "8px 12px", fontSize: 14, fontFamily: sans, color: C.text, outline: "none", boxSizing: "border-box" };
+  return (
+    <section aria-label="Recipient information" style={{ border: `1px solid ${C.border}`, borderRadius: 14, padding: 16, display: "flex", flexDirection: "column", gap: 8 }}>
+      <WhyWeAsk />
+      <EditInput type="email" value={values.email ?? ""} onChange={v => onChange({ email: v })} placeholder="Email" error={errors.email ?? ""} />
+      <EditInput type="tel" value={values.phone ?? ""} onChange={v => onChange({ phone: v })} placeholder="Phone" error={errors.phone ?? ""} />
+      <div>
+        <PlacesInput value={values.street ?? ""} onChange={v => onChange({ street: v })}
+          onSelect={text => onChange(parseAddress(text))}
+          placeholder={errors.street === undefined ? "Street address" : "Street address *"} style={{ ...field, ...errBorder(errors.street) }} />
+        <FieldError msg={errors.street} />
+      </div>
+      <EditInput value={values.city ?? ""} onChange={v => onChange({ city: v })} placeholder="City" />
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(110px, 1fr))", gap: 8, alignItems: "start" }}>
+        <select aria-label="State" value={values.state ?? ""} onChange={e => onChange({ state: e.target.value })} style={{ ...field, color: values.state ? C.text : C.muted }}>
+          <option value="">State</option>
+          {US_STATES.map(st => <option key={st.code} value={st.code}>{st.name}</option>)}
+        </select>
+        <div>
+          <input value={values.zip ?? ""} onChange={e => onChange({ zip: e.target.value })} placeholder="Zip code" aria-label="Zip code" inputMode="numeric" maxLength={10} style={{ ...field, ...errBorder(errors.zip) }} />
+          <FieldError msg={errors.zip} />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// Section title with an info button that explains why these details are asked for
+function WhyWeAsk() {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = e => { if (e.key === "Escape" || (e.type === "pointerdown" && !ref.current?.contains(e.target))) setOpen(false); };
+    document.addEventListener("pointerdown", close);
+    document.addEventListener("keydown", close);
+    return () => { document.removeEventListener("pointerdown", close); document.removeEventListener("keydown", close); };
+  }, [open]);
+  return (
+    <div ref={ref} style={{ position: "relative", display: "flex", alignItems: "center" }}>
+      <p style={{ fontSize: 14, fontWeight: 700, color: C.text, fontFamily: sans }}>Recipient information</p>
+      <button type="button" onClick={() => setOpen(o => !o)} aria-expanded={open} aria-label="Why does Aiden need this information?"
+        style={{ background: "none", border: "none", cursor: "pointer", padding: 14, margin: "-14px 0", display: "flex" }}>
+        <Info size={16} color={C.muted} />
+      </button>
+      {open && (
+        <div role="status" style={{ position: "absolute", top: "calc(100% + 6px)", left: 0, right: 0, zIndex: 10, background: "#fff", borderRadius: 14, padding: 16, boxShadow: "0 8px 32px rgba(40,30,20,0.22)" }}>
+          <p style={{ fontSize: 14, fontWeight: 700, color: C.text, fontFamily: sans, marginBottom: 6 }}>Why does Aiden need this information?</p>
+          <p style={{ fontSize: 14, color: C.muted, fontFamily: sans, lineHeight: 1.5 }}>Aiden never sells this information. It&apos;s used to help identify relevant local help, transportation and other services. It&apos;s also shared with the AI service behind Ask Aiden and care guidance, so the answers fit the person you care for.</p>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function EditInput({ value, onChange, placeholder, multiline, error, type }) {
   const s = { width: "100%", background: "#f7f5f2", border: `1px solid ${error ? ERROR_RED : C.border}`, borderRadius: 10, padding: "8px 12px", fontSize: 14, fontFamily: sans, color: C.text, outline: "none", boxSizing: "border-box" };
@@ -2775,6 +2833,7 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doct
     name:  requiredError(buf.name ?? data.name, 'Full name', sub),
     email: emailError(buf.email ?? data.email, sub),
     phone: phoneError(buf.phone ?? data.phone, sub),
+    zip:   zipError(buf.zip, sub),
   });
   const numberErrors = (sub, n = {}) => ({
     label:  requiredError(buf.label ?? n.label, 'Label', sub),
@@ -2910,12 +2969,7 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doct
                 <EditInput value={buf.nickname ?? data.nickname} onChange={v => setBuf(b => ({ ...b, nickname: v }))} placeholder="Nickname" />
                 <EditInput value={buf.relationship ?? data.relationship} onChange={v => setBuf(b => ({ ...b, relationship: v }))} placeholder="Relationship" />
               </div>
-              <EditInput type="email" value={buf.email ?? data.email} onChange={v => setBuf(b => ({ ...b, email: v }))} placeholder="Email" error={headerErrors(editTried).email} />
-              <EditInput type="tel" value={buf.phone ?? data.phone} onChange={v => setBuf(b => ({ ...b, phone: v }))} placeholder="Phone" error={headerErrors(editTried).phone} />
-              <div>
-                <p style={{ fontSize: 12, color: C.muted, fontFamily: sans, marginBottom: 4 }}>Address</p>
-                <PlacesInput value={buf.address ?? data.address ?? ''} onChange={v => setBuf(b => ({ ...b, address: v }))} placeholder="Home / facility address" style={{ width: "100%", background: "#f7f5f2", border: `1px solid ${C.border}`, borderRadius: 10, padding: "8px 12px", fontSize: 14, fontFamily: sans, color: C.text, outline: "none", boxSizing: "border-box" }} />
-              </div>
+              <RecipientInfoFields values={buf} onChange={u => setBuf(b => ({ ...b, ...u }))} errors={headerErrors(editTried)} />
               <div>
                 <p style={{ fontSize: 12, color: C.muted, fontFamily: sans, marginBottom: 6 }}>Care facility?</p>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
@@ -2931,7 +2985,7 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doct
                   })}
                 </div>
               </div>
-              <SaveCancelRow col={col} onSave={() => { if (tryInline(headerErrors)) save(buf); }} onCancel={() => setEditSection(null)} />
+              <SaveCancelRow col={col} onSave={() => { if (tryInline(headerErrors)) save({ ...buf, ...addressRecord(buf) }); }} onCancel={() => setEditSection(null)} />
             </div>
           ) : (
             <div style={{ flex: 1 }}>
@@ -2949,7 +3003,7 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doct
                   {FACILITY_TYPES.find(f => f.value === data.facilityType)?.label}
                 </p>
               )}
-              <button onClick={() => startEdit("basic", {})} style={{ display: "flex", alignItems: "center", gap: 4, background: "rgba(255,255,255,0.5)", border: "none", borderRadius: 12, padding: "4px 10px", fontSize: 12, fontWeight: 600, color: col, fontFamily: sans, cursor: "pointer" }}>
+              <button onClick={() => startEdit("basic", { email: data.email || "", phone: data.phone || "", ...addressParts(data) })} style={{ display: "flex", alignItems: "center", gap: 4, background: "rgba(255,255,255,0.5)", border: "none", borderRadius: 12, padding: "4px 10px", fontSize: 12, fontWeight: 600, color: col, fontFamily: sans, cursor: "pointer" }}>
                 <Pencil size={10} /> Edit info
               </button>
             </div>
@@ -5528,19 +5582,22 @@ function SupportSection({ onBack }) {
 
 function CareTab({ recipients, onSelect, onAdd, onDelete }) {
   const [showAdd, setShowAdd] = useState(false);
-  const BLANK_CT = { name:"", nickname:"", birthdate:"", relationship:"", address:"", facilityType:null, conditions:[], medications:[], insurancePlans:[], notes:"", importantNumbers:[], photo:null, mobility:[] };
+  const BLANK_CT = { name:"", nickname:"", birthdate:"", relationship:"", email:"", phone:"", street:"", city:"", state:"", zip:"", facilityType:null, conditions:[], medications:[], insurancePlans:[], notes:"", importantNumbers:[], photo:null, mobility:[] };
   const [form, setForm]       = useState(BLANK_CT);
   const [saving, setSaving]   = useState(false);
 
   const { errors: addErrors, check: checkAdd, reset: resetAddErrors } = useFieldErrors(sub => ({
     name:      requiredError(form.name, 'Full name', sub),
     birthdate: requiredError(form.birthdate, 'Date of birth', sub),
-    address:   requiredError(form.address, 'Address', sub),
+    email:     emailError(form.email, sub),
+    phone:     phoneError(form.phone, sub),
+    street:    requiredError(form.street, 'Street address', sub),
+    zip:       zipError(form.zip, sub),
   }));
   async function handleAdd() {
     if (!checkAdd()) return;
     setSaving(true);
-    await onAdd({ ...form });
+    await onAdd({ ...form, email: form.email.trim(), phone: form.phone.trim(), ...addressRecord(form) });
     setSaving(false);
     setShowAdd(false);
     setForm(BLANK_CT);
@@ -5613,10 +5670,7 @@ function CareTab({ recipients, onSelect, onAdd, onDelete }) {
                 <EditInput value={form.nickname} onChange={v => setForm(f=>({...f,nickname:v}))} placeholder="Nickname"/>
                 <EditInput value={form.relationship} onChange={v => setForm(f=>({...f,relationship:v}))} placeholder="Relationship"/>
               </div>
-              <div>
-                <p style={{ fontSize:12, color:C.muted, fontFamily:sans, marginBottom:4 }}>Home / facility address *</p>
-                <PlacesInput value={form.address} onChange={v => setForm(f=>({...f,address:v}))} placeholder="Start typing an address…" style={{ width:"100%", background:"#f7f5f2", border:`1px solid ${C.border}`, borderRadius:10, padding:"8px 12px", fontSize:14, fontFamily:sans, color:C.text, outline:"none", boxSizing:"border-box", ...errBorder(addErrors.address) }}/><FieldError msg={addErrors.address}/>
-              </div>
+              <RecipientInfoFields values={form} onChange={u => setForm(f => ({ ...f, ...u }))} errors={addErrors} />
               <div>
                 <p style={{ fontSize:12, color:C.muted, fontFamily:sans, marginBottom:6 }}>Is {form.name.trim() || "this person"} at a care facility?</p>
                 <div style={{ display:"flex", flexWrap:"wrap", gap:6 }}>
