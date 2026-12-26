@@ -2,6 +2,8 @@ import { useState, useRef, useEffect } from "react";
 import { C, serif, sans, FONTS_URL, GRAD, CARD_SHADOW, CARD_SHADOW_SM } from './theme';
 import { saveTokens, loadTokens, clearTokens } from './secureTokens';
 import AuthScreen from './AuthScreen';
+import VerifyEmailScreen from './VerifyEmailScreen';
+import { ensureVerifiedToken } from './sendVerification';
 import { SAMPLE_RECIPIENT, SAMPLE_TODO, SAMPLE_BADGE_STYLE } from './sampleData';
 import { fetchEpicPatientProfile, epicInitials } from './epicProfile';
 import EmptyState from './EmptyState';
@@ -5676,6 +5678,7 @@ const NAV = [
 
 export default function AidenApp() {
   const [user, setUser]         = useState(null);
+  const [unverifiedUser, setUnverifiedUser] = useState(null); // signed in, email not verified yet
   const [authLoading, setAuthLoading] = useState(true);
   const [orgInfo, setOrgInfo]   = useState(null);  // { id, name, type }
   const [orgRole, setOrgRole]   = useState(null);
@@ -5860,12 +5863,26 @@ export default function AidenApp() {
     ]);
   }
 
+  // `user` is only set once the email is verified, so nothing loads or saves
+  // for an unverified account.
+  async function admitUser(u) {
+    if (u && !u.emailVerified) { setUser(null); setUnverifiedUser(u); return; }
+    await ensureVerifiedToken(u);
+    if (auth.currentUser !== u) return; // signed out or switched meanwhile
+    setUnverifiedUser(null);
+    setUser(u);
+  }
+
   useEffect(() => {
     // Safety timeout: if Firebase doesn't respond in 8s, stop showing the loading screen
     const timeout = setTimeout(() => setAuthLoading(false), 8000);
     const unsubscribe = onAuthStateChanged(
       auth,
-      (u) => { clearTimeout(timeout); setUser(u); setAuthLoading(false); },
+      async (u) => {
+        await admitUser(u);
+        clearTimeout(timeout);
+        setAuthLoading(false);
+      },
       (err) => { clearTimeout(timeout); console.error('Auth error:', err); setAuthLoading(false); }
     );
     return () => { unsubscribe(); clearTimeout(timeout); };
@@ -6084,7 +6101,12 @@ export default function AidenApp() {
         if (firstUserData.orgId && (needRecipient || needTodo)) {
           await seedBusinessSamples(uid, org, { needRecipient, needTodo });
         } else {
-          await setDoc(doc(db, 'users', uid), { seeded: true, createdAt: firstUserData.createdAt || new Date().toISOString() }, { merge: true });
+          // Keep an existing sign-up date. Right after sign-up it can still read as
+          // null while the server fills it in, so check for the field, not its value.
+          await setDoc(doc(db, 'users', uid), {
+            seeded: true,
+            ...('createdAt' in firstUserData ? {} : { createdAt: new Date().toISOString() }),
+          }, { merge: true });
         }
       }
 
@@ -6540,6 +6562,8 @@ export default function AidenApp() {
   );
 
   if (authLoading) return <SplashScreen />;
+
+  if (unverifiedUser) return <VerifyEmailScreen user={unverifiedUser} onVerified={() => admitUser(unverifiedUser)} />;
 
   if (!user) return <AuthScreen />;
 
