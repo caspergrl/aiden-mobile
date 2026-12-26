@@ -5679,6 +5679,7 @@ const NAV = [
 export default function AidenApp() {
   const [user, setUser]         = useState(null);
   const [unverifiedUser, setUnverifiedUser] = useState(null); // signed in, email not verified yet
+  const [accountDisabled, setAccountDisabled] = useState(false); // tells the sign-in screen why they were signed out
   const [authLoading, setAuthLoading] = useState(true);
   const [orgInfo, setOrgInfo]   = useState(null);  // { id, name, type }
   const [orgRole, setOrgRole]   = useState(null);
@@ -5887,6 +5888,22 @@ export default function AidenApp() {
     );
     return () => { unsubscribe(); clearTimeout(timeout); };
   }, []);
+
+  // Sign out as soon as an Aiden admin disables this account, even mid-session
+  // (the web app does the same). The security rules already refuse everything
+  // else by then; the sign-in screen says why.
+  const signedInUser = user || unverifiedUser;
+  useEffect(() => {
+    if (!signedInUser) return;
+    setAccountDisabled(false);
+    return onSnapshot(doc(db, 'users', signedInUser.uid), { includeMetadataChanges: true }, snap => {
+      // Only trust the server's answer: a remembered copy could still say
+      // "disabled" after the account has been turned back on.
+      if (snap.metadata.fromCache || snap.data()?.status !== 'disabled') return;
+      setAccountDisabled(true);
+      signOut(auth);
+    }, e => console.warn('Account status check stopped:', e?.code));
+  }, [signedInUser]);
 
   // ── Organization + data loading ──────────────────────────────────────────────
   // Resolves which org (if any) the user belongs to, THEN loads data from the right
@@ -6565,7 +6582,7 @@ export default function AidenApp() {
 
   if (unverifiedUser) return <VerifyEmailScreen user={unverifiedUser} onVerified={() => admitUser(unverifiedUser)} />;
 
-  if (!user) return <AuthScreen />;
+  if (!user) return <AuthScreen accountDisabled={accountDisabled} />;
 
   if (orgError) {
     return (
