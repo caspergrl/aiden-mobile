@@ -11,6 +11,8 @@ import { getFunctions, httpsCallable } from 'firebase/functions';
 import { CARE_TEAM_ROLES, isSharedWithAll, memberRecipientIds, memberAppliesTo, sharingFields, withoutRecipient, sharingLabel } from './careTeam';
 import { Confetti, TodoDone } from './Celebration';
 import DoseConfirmed from './DoseConfirmed';
+import Transportation, { TransportSummary, FacilityTransport } from './Transportation';
+import { EMPTY_TRANSPORT, rideNeedLabel, suggestRideNeed } from './transport';
 import PlacesInput from './PlacesInput';
 import { careTeamPlaces } from './places';
 import { US_STATES, parseAddress, addressParts, addressRecord } from './address';
@@ -1480,14 +1482,16 @@ function cleanLocation(loc) {
   return loc ? loc.replace(/\s*[–—-]\s*type address manually/gi, '').trim() : loc;
 }
 
-function AppointmentSheet({ appt, recipients, doctors, onUpdate, onDelete, onClose }) {
+function AppointmentSheet({ appt, recipients, doctors, isBusiness, onUpdate, onDelete, onClose }) {
   const [mode, setMode] = useState('view'); // 'view' | 'edit'
   const [buf, setBuf] = useState({ ...appt });
   const [showShareSheet, setShowShareSheet] = useState(false);
+  const rideRef = useRef(null);
 
   const r   = recipients.find(rec => rec.id === appt.recipientId);
   const col = r ? rColor(r.id) : C.muted;
   const icon = apptTypeIcon(appt.type, appt.title);
+  const bufRecip = recipients.find(rec => rec.id === buf.recipientId);
 
   function handleSave() {
     const updates = {
@@ -1498,10 +1502,23 @@ function AppointmentSheet({ appt, recipients, doctors, onUpdate, onDelete, onClo
       doctor:      buf.doctor    || null,
       type:        buf.type      || null,
       recipientId: buf.recipientId || appt.recipientId,
+      transport:   buf.transport || EMPTY_TRANSPORT,
+      ...(isBusiness && { needsFacilityTransport: !!buf.needsFacilityTransport, pickupTime: buf.pickupTime || null }),
     };
     onUpdate(appt.id, updates);
     onClose();
   }
+
+  function startEdit(patch) {
+    setBuf({ ...appt, _time24: to24h(appt.time), ...patch });
+    setMode('edit');
+  }
+
+  function editRide() {
+    startEdit(appt.transport?.needed ? {} : { transport: { ...EMPTY_TRANSPORT, needed: true, mobilityNeeds: suggestRideNeed(r) } });
+    setTimeout(() => rideRef.current?.scrollIntoView({ block: 'start' }), 0);
+  }
+
 
   return (
     <div style={{ position:"fixed", inset:0, zIndex:300, display:"flex", flexDirection:"column", justifyContent:"flex-end" }}>
@@ -1533,6 +1550,7 @@ function AppointmentSheet({ appt, recipients, doctors, onUpdate, onDelete, onClo
                 appt.location ? { icon:"📍", label: cleanLocation(appt.location) } : null,
                 appt.doctor   ? { icon:"🩺", label: appt.doctor   } : null,
                 appt.type     ? { icon:"🏷️", label: appt.type     } : null,
+                appt.needsFacilityTransport ? { icon:"🚐", label: `Facility transport${appt.pickupTime ? `, pickup ${from24h(appt.pickupTime)}` : ''}` } : null,
               ].filter(Boolean).map((row, i) => (
                 <div key={i} style={{ display:"flex", gap:10, alignItems:"flex-start" }}>
                   <span style={{ fontSize:15, flexShrink:0, marginTop:1 }}>{row.icon}</span>
@@ -1541,9 +1559,11 @@ function AppointmentSheet({ appt, recipients, doctors, onUpdate, onDelete, onClo
               ))}
             </div>
 
+            <TransportSummary transport={appt.transport} onEdit={editRide} onRemove={() => onUpdate(appt.id, { transport: EMPTY_TRANSPORT })} />
+
             {/* Actions */}
             <SheetFooter>
-              <button onClick={() => { setBuf({ ...appt, _time24: to24h(appt.time) }); setMode('edit'); }} style={{ flex:1, background:C.roseLight, color:C.roseDark, border:"none", borderRadius:14, padding:"12px 0", fontSize:15, fontWeight:700, fontFamily:sans, cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center", gap:6 }}>
+              <button onClick={() => startEdit()} style={{ flex:1, background:C.roseLight, color:C.roseDark, border:"none", borderRadius:14, padding:"12px 0", fontSize:15, fontWeight:700, fontFamily:sans, cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center", gap:6 }}>
                 <Pencil size={14}/> Edit
               </button>
               <button onClick={() => setShowShareSheet(true)} style={{ flex:1, background:"#eef3fb", color:C.primaryDark, border:"none", borderRadius:14, padding:"12px 0", fontSize:15, fontWeight:700, fontFamily:sans, cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center", gap:6 }}>
@@ -1611,6 +1631,11 @@ function AppointmentSheet({ appt, recipients, doctors, onUpdate, onDelete, onClo
               <div>
                 <p style={{ fontSize:14, fontWeight:700, color:C.mutedLight, fontFamily:sans, marginBottom:6 }}>Location</p>
                 <PlacesInput value={cleanLocation(buf.location)||''} onChange={v=>setBuf(b=>({...b,location:v}))} saved={careTeamPlaces(doctors, buf.recipientId)} placeholder="Search or type an address" style={{ width:"100%", background:"#f7f5f2", border:`1px solid ${C.border}`, borderRadius:10, padding:"10px 12px", fontSize:15, fontFamily:sans, color:C.text, outline:"none", boxSizing:"border-box" }}/>
+              </div>
+              <div ref={rideRef} style={{ display:"flex", flexDirection:"column", gap:12, scrollMarginTop:16 }}>
+                {isBusiness && <FacilityTransport needed={buf.needsFacilityTransport} pickupTime={buf.pickupTime} onChange={f => setBuf(b => ({ ...b, ...f }))} />}
+                <Transportation transport={buf.transport} onChange={t => setBuf(b => ({ ...b, transport: t }))} recipient={bufRecip}
+                  event={{ title: buf.title, date: buf.date, time: from24h(buf._time24 || '10:00'), location: cleanLocation(buf.location), doctor: buf.doctor, recipientName: bufRecip?.name }} />
               </div>
               <div>
                 <p style={{ fontSize:14, fontWeight:700, color:C.mutedLight, fontFamily:sans, marginBottom:6 }}>Doctor</p>
@@ -1970,7 +1995,7 @@ function TodayMedsView({ medications, recipients, medLog, syncState, userId, sha
 
 // ─── HOME TAB ──────────────────────────────────────────────────────────────────
 
-function HomeTab({ user, recipients, doctors, appointments, logistics, medications, medLog, syncState, onGoToMeds, onSelect, onGoToList, onShowAddEvent, notificationRole, reminderMethods, onOpenSettings, onUpdateAppt, onDeleteAppt }) {
+function HomeTab({ isBusiness, user, recipients, doctors, appointments, logistics, medications, medLog, syncState, onGoToMeds, onSelect, onGoToList, onShowAddEvent, notificationRole, reminderMethods, onOpenSettings, onUpdateAppt, onDeleteAppt }) {
   const pending = logistics.filter(l => !l.completed).length;
 
   // Parse appointment date+time to ms using local time
@@ -2104,6 +2129,7 @@ function HomeTab({ user, recipients, doctors, appointments, logistics, medicatio
           appt={activeAppt}
           recipients={recipients}
           doctors={doctors}
+          isBusiness={isBusiness}
           onUpdate={(id, updates) => { onUpdateAppt?.(id, updates); setActiveAppt(null); }}
           onDelete={(id) => { onDeleteAppt?.(id); setActiveAppt(null); }}
           onClose={() => setActiveAppt(null)}
@@ -3322,6 +3348,7 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doct
                       <p style={{ fontSize: 15, fontWeight: 600, color: C.text, fontFamily: sans }}>{a.title}</p>
                       <div style={{ display: "flex", alignItems: "center", gap: 5, marginTop: 3 }}><Clock size={11} color={C.mutedLight} /><span style={{ fontSize: 13, color: C.muted, fontFamily: sans }}>{a.date} · {a.time}</span></div>
                       {a.doctor && <p style={{ fontSize: 12, color: col, fontFamily: sans, marginTop: 2 }}>{a.doctor}</p>}
+                      {a.transport?.needed && <p style={{ fontSize: 12, color: C.muted, fontFamily: sans, marginTop: 2 }}>Ride: {[rideNeedLabel(a.transport), a.transport.notes].filter(Boolean).join(' · ')}</p>}
                     </div>
                   </div>
                 ))}
@@ -3752,7 +3779,7 @@ const EVENT_TYPES = [
 const CAL_DAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 
 
-function AddEventScreen({ onBack, onSave, recipients, doctors, reminderMethods = ['email'], defaultDate }) {
+function AddEventScreen({ onBack, onSave, recipients, doctors, reminderMethods = ['email'], defaultDate, isBusiness }) {
   const now = new Date();
   const todayStr = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;
   const [recipientId, setRecipientId] = useState(recipients[0]?.id || "myself");
@@ -3765,6 +3792,8 @@ function AddEventScreen({ onBack, onSave, recipients, doctors, reminderMethods =
   const [suite, setSuite]             = useState("");
   const [reminders, setReminders]     = useState(true);
   const [notes, setNotes]             = useState("");
+  const [transport, setTransport]     = useState(EMPTY_TRANSPORT);
+  const [facility, setFacility]       = useState({ needsFacilityTransport: false, pickupTime: null });
 
   // Auto-fill title when type is picked (if title is still the previous auto-fill or empty)
   const [autoTitle, setAutoTitle] = useState(true);
@@ -3777,6 +3806,8 @@ function AddEventScreen({ onBack, onSave, recipients, doctors, reminderMethods =
     setAutoTitle(false); // user has customised — stop auto-filling
   }
 
+  const fullLocation = location.trim() + (suite.trim() ? `, ${suite.trim()}` : '');
+
   function handleSave() {
     if (!checkDate()) return;
     const appt = {
@@ -3784,12 +3815,14 @@ function AddEventScreen({ onBack, onSave, recipients, doctors, reminderMethods =
       title: title.trim() || type || "Appointment",
       date,
       time: from24h(time24),
-      location: (location.trim() + (suite.trim() ? `, ${suite.trim()}` : '')) || null,
+      location: fullLocation || null,
       type: type || null,
       notes: notes.trim() || null,
       recipientId: recipientId === "myself" ? null : recipientId,
       reminders,
       doctor: null,
+      transport,
+      ...facility,
     };
     onSave([appt]);
   }
@@ -3901,7 +3934,7 @@ function AddEventScreen({ onBack, onSave, recipients, doctors, reminderMethods =
           {fieldLabel("Location")}
           <div style={{ display: "flex", gap: 8, marginBottom: 10 }}>
             {[{ id: "inperson", label: "📍 In person" }, { id: "video", label: "📹 Video call" }].map(m => (
-              <button key={m.id} onClick={() => { setLocMode(m.id); setLocation(""); setSuite(""); }} style={{ flex: 1, padding: "9px 0", borderRadius: 12, border: `2px solid ${locMode === m.id ? C.rose : C.border}`, background: locMode === m.id ? C.roseLight : "white", color: locMode === m.id ? C.roseDark : C.muted, fontFamily: sans, fontSize: 14, fontWeight: 600, cursor: "pointer" }}>
+              <button key={m.id} onClick={() => { setLocMode(m.id); setLocation(""); setSuite(""); if (m.id === "video") { setTransport(EMPTY_TRANSPORT); setFacility({ needsFacilityTransport: false, pickupTime: null }); } }} style={{ flex: 1, padding: "9px 0", borderRadius: 12, border: `2px solid ${locMode === m.id ? C.rose : C.border}`, background: locMode === m.id ? C.roseLight : "white", color: locMode === m.id ? C.roseDark : C.muted, fontFamily: sans, fontSize: 14, fontWeight: 600, cursor: "pointer" }}>
                 {m.label}
               </button>
             ))}
@@ -3932,6 +3965,15 @@ function AddEventScreen({ onBack, onSave, recipients, doctors, reminderMethods =
             />
           )}
         </div>
+
+        {/* ── Transportation (not for video calls) ── */}
+        {locMode === "inperson" && (
+          <div style={{ marginBottom: 24, display: "flex", flexDirection: "column", gap: 16 }}>
+            {isBusiness && <FacilityTransport needed={facility.needsFacilityTransport} pickupTime={facility.pickupTime} onChange={setFacility} />}
+            <Transportation transport={transport} onChange={setTransport} recipient={selRecip}
+              event={{ title: title || type, date, time: from24h(time24), location: fullLocation, recipientName: selRecip?.name }} />
+          </div>
+        )}
 
         {/* ── Reminders ── */}
         <div style={{ marginBottom: 24 }}>
@@ -3964,7 +4006,7 @@ function AddEventScreen({ onBack, onSave, recipients, doctors, reminderMethods =
 
 // ─── CALENDAR TAB ──────────────────────────────────────────────────────────────
 
-function CalendarTab({ appointments, recipients, doctors, onShowAddEvent, onUpdateAppt, onDeleteAppt }) {
+function CalendarTab({ isBusiness, appointments, recipients, doctors, onShowAddEvent, onUpdateAppt, onDeleteAppt }) {
   // Always use the real current date
   const nowRef = useRef(new Date());
   const now = nowRef.current;
@@ -4204,6 +4246,7 @@ function CalendarTab({ appointments, recipients, doctors, onShowAddEvent, onUpda
           appt={activeAppt}
           recipients={recipients}
           doctors={doctors}
+          isBusiness={isBusiness}
           onUpdate={(id, updates) => { onUpdateAppt?.(id, updates); setActiveAppt(null); }}
           onDelete={(id) => { onDeleteAppt?.(id); setActiveAppt(null); }}
           onClose={() => setActiveAppt(null)}
@@ -4224,7 +4267,7 @@ function CalendarTab({ appointments, recipients, doctors, onShowAddEvent, onUpda
           <p style={{ fontSize:14, fontWeight:700, color:C.mutedLight, fontFamily:sans }}>
             {FULL_MONTHS[month]}
           </p>
-          <button onClick={onShowAddEvent} style={{ display:"flex", alignItems:"center", gap:4, background:C.roseLight, border:"none", borderRadius:16, padding:"5px 12px", fontSize:13, fontWeight:600, color:C.roseDark, fontFamily:sans, cursor:"pointer" }}>
+          <button onClick={() => onShowAddEvent()} style={{ display:"flex", alignItems:"center", gap:4, background:C.roseLight, border:"none", borderRadius:16, padding:"5px 12px", fontSize:13, fontWeight:600, color:C.roseDark, fontFamily:sans, cursor:"pointer" }}>
             <Plus size={13}/> Add event
           </button>
         </div>
@@ -4266,6 +4309,7 @@ function CalendarTab({ appointments, recipients, doctors, onShowAddEvent, onUpda
           appt={activeAppt}
           recipients={recipients}
           doctors={doctors}
+          isBusiness={isBusiness}
           onUpdate={(id, updates) => { onUpdateAppt?.(id, updates); setActiveAppt(null); }}
           onDelete={(id) => { onDeleteAppt?.(id); setActiveAppt(null); }}
           onClose={() => setActiveAppt(null)}
@@ -6562,7 +6606,7 @@ export default function AidenApp() {
 
   // ── Render ───────────────────────────────────────────────────────────────────
   function renderContent() {
-    if (showAddEvent) return <AddEventScreen onBack={() => { setShowAddEvent(false); setAddEventDefaultDate(null); }} onSave={handleAddAppointments} recipients={recipients} doctors={doctors} reminderMethods={reminderMethods} defaultDate={addEventDefaultDate} />;
+    if (showAddEvent) return <AddEventScreen onBack={() => { setShowAddEvent(false); setAddEventDefaultDate(null); }} onSave={handleAddAppointments} recipients={recipients} doctors={doctors} reminderMethods={reminderMethods} defaultDate={addEventDefaultDate} isBusiness={!!orgInfo} />;
 
     // Care tab — recipients list, profiles, and resources (insurance etc.)
     if (tab === "care" || showRecipients) {
@@ -6571,8 +6615,8 @@ export default function AidenApp() {
     }
 
     if (showTodayMeds) return <TodayMedsView medications={medications} recipients={recipients} medLog={medLog} syncState={doseSync} userId={user.uid} shared={!!orgInfo} onToggle={toggleMedLog} onSetStatus={setDoseStatus} onUpdateDose={updateDoseLog} onBack={() => setShowTodayMeds(false)} />;
-    if (tab === "home") return <HomeTab user={user} recipients={recipients} doctors={doctors} appointments={appointments} logistics={logistics} medications={medications} medLog={medLog} syncState={doseSync} onGoToMeds={() => setShowTodayMeds(true)} onSelect={r => { setSelRecipient(r); setTab("care"); }} onGoToList={() => setTab("todo")} onShowAddEvent={() => setShowAddEvent(true)} notificationRole={notificationRole} reminderMethods={reminderMethods} onOpenSettings={() => setShowProfile(true)} onUpdateAppt={updateAppointment} onDeleteAppt={deleteAppointment} />;
-    if (tab === "calendar")  return <CalendarTab appointments={appointments} recipients={recipients} doctors={doctors} onShowAddEvent={(date) => { setAddEventDefaultDate(date || null); setShowAddEvent(true); }} onUpdateAppt={updateAppointment} onDeleteAppt={deleteAppointment} />;
+    if (tab === "home") return <HomeTab isBusiness={!!orgInfo} user={user} recipients={recipients} doctors={doctors} appointments={appointments} logistics={logistics} medications={medications} medLog={medLog} syncState={doseSync} onGoToMeds={() => setShowTodayMeds(true)} onSelect={r => { setSelRecipient(r); setTab("care"); }} onGoToList={() => setTab("todo")} onShowAddEvent={() => setShowAddEvent(true)} notificationRole={notificationRole} reminderMethods={reminderMethods} onOpenSettings={() => setShowProfile(true)} onUpdateAppt={updateAppointment} onDeleteAppt={deleteAppointment} />;
+    if (tab === "calendar")  return <CalendarTab isBusiness={!!orgInfo} appointments={appointments} recipients={recipients} doctors={doctors} onShowAddEvent={(date) => { setAddEventDefaultDate(date || null); setShowAddEvent(true); }} onUpdateAppt={updateAppointment} onDeleteAppt={deleteAppointment} />;
     if (tab === "todo")      return <ListTab logistics={logistics} onUpdateLogistic={updateLogisticItem} onAddLogistic={addLogisticItem} recipients={recipients} user={user} />;
     if (tab === "resources") return <ResourcesTab resources={resources} onAdd={addResource} onUpdate={updateResource} onDelete={deleteResource} recipients={recipients} user={user} />;
     if (tab === "chat")      return <ChatTab messages={chatMessages} setMessages={setChatMessages} />;
@@ -6669,20 +6713,22 @@ export default function AidenApp() {
         />
       )}
 
-      {/* Bottom nav */}
-      <div className="tabbar" style={{ background: "#ffffff", display: "flex", padding: "8px 8px", flexShrink: 0 }}>
-        {NAV.map(({ id, Icon, label }) => {
-          const active = tab === id;
-          return (
-            <button key={id} onClick={() => { setTab(id); if (id !== "home") setSelRecipient(null); }} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", alignItems: "center", gap: 3, background: "none", border: "none", cursor: "pointer", padding: "4px 0" }}>
-              <div style={{ width: 48, height: 32, display: "flex", alignItems: "center", justifyContent: "center", border: `1px solid ${active ? C.plum : "transparent"}`, borderRadius: 999 }}>
-                <Icon size={20} color={active ? C.plum : C.muted} strokeWidth={active ? 2.2 : 1.8} />
-              </div>
-              <span style={{ fontSize: 12, fontWeight: active ? 600 : 400, color: active ? C.plum : C.muted, fontFamily: sans, whiteSpace: "nowrap" }}>{label}</span>
-            </button>
-          );
-        })}
-      </div>
+      {/* Bottom nav — hidden while the new event form is open. The other pop-ups cover it. */}
+      {!showAddEvent && (
+        <div className="tabbar" style={{ background: "#ffffff", display: "flex", padding: "8px 8px", flexShrink: 0 }}>
+          {NAV.map(({ id, Icon, label }) => {
+            const active = tab === id;
+            return (
+              <button key={id} onClick={() => { setTab(id); if (id !== "home") setSelRecipient(null); }} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", alignItems: "center", gap: 3, background: "none", border: "none", cursor: "pointer", padding: "4px 0" }}>
+                <div style={{ width: 48, height: 32, display: "flex", alignItems: "center", justifyContent: "center", border: `1px solid ${active ? C.plum : "transparent"}`, borderRadius: 999 }}>
+                  <Icon size={20} color={active ? C.plum : C.muted} strokeWidth={active ? 2.2 : 1.8} />
+                </div>
+                <span style={{ fontSize: 12, fontWeight: active ? 600 : 400, color: active ? C.plum : C.muted, fontFamily: sans, whiteSpace: "nowrap" }}>{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
