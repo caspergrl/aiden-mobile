@@ -1501,7 +1501,7 @@ function AppointmentSheet({ appt, recipients, doctors, isBusiness, onUpdate, onD
       location:    buf.location  || null,
       doctor:      buf.doctor    || null,
       type:        buf.type      || null,
-      recipientId: buf.recipientId || appt.recipientId,
+      recipientId: buf.recipientId ?? null, // null is "Myself"
       transport:   buf.transport || EMPTY_TRANSPORT,
       ...(isBusiness && { needsFacilityTransport: !!buf.needsFacilityTransport, pickupTime: buf.pickupTime || null }),
     };
@@ -5251,7 +5251,7 @@ function ResourcesTab({ resources, onAdd, onUpdate, onDelete, recipients, user }
 
       {/* FAB */}
       {resTab === "links" && resources.length > 0 && <button onClick={() => setShowAdd(true)}
-        style={{ position: "fixed", bottom: 90, right: 20, width: 52, height: 52, borderRadius: "50%", background: `linear-gradient(135deg, ${C.rose}, #7a3a3a)`, border: "none", boxShadow: "0 4px 16px rgba(200,92,85,0.4)", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", zIndex: 50 }}>
+        style={{ position: "fixed", bottom: "calc(82px + max(8px, env(safe-area-inset-bottom, 0px)))", right: 20, width: 52, height: 52, borderRadius: "50%", background: `linear-gradient(135deg, ${C.rose}, #7a3a3a)`, border: "none", boxShadow: "0 4px 16px rgba(200,92,85,0.4)", display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", zIndex: 50 }}>
         <Plus size={22} color="#fff" />
       </button>}
     </div>
@@ -6715,7 +6715,7 @@ export default function AidenApp() {
 
       {/* Bottom nav — hidden while the new event form is open. The other pop-ups cover it. */}
       {!showAddEvent && (
-        <div className="tabbar" style={{ background: "#ffffff", display: "flex", padding: "8px 8px", flexShrink: 0 }}>
+        <div className="tabbar" style={{ background: "#ffffff", display: "flex", padding: "8px 8px max(8px, env(safe-area-inset-bottom, 0px))", flexShrink: 0 }}>
           {NAV.map(({ id, Icon, label }) => {
             const active = tab === id;
             return (
