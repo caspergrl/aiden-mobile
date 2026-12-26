@@ -1995,7 +1995,9 @@ function TodayMedsView({ medications, recipients, medLog, syncState, userId, sha
 
 // ─── HOME TAB ──────────────────────────────────────────────────────────────────
 
-function HomeTab({ isBusiness, user, recipients, doctors, appointments, logistics, medications, medLog, syncState, onGoToMeds, onSelect, onGoToList, onShowAddEvent, notificationRole, reminderMethods, onOpenSettings, onUpdateAppt, onDeleteAppt }) {
+// `people` is the care recipient list. Personal accounts get it here, because Home
+// and Care are one page for them. Business accounts keep the two apart.
+function HomeTab({ people = null, isBusiness, user, recipients, doctors, appointments, logistics, medications, medLog, syncState, onGoToMeds, onSelect, onGoToList, onShowAddEvent, notificationRole, reminderMethods, onOpenSettings, onUpdateAppt, onDeleteAppt }) {
   const pending = logistics.filter(l => !l.completed).length;
 
   // Parse appointment date+time to ms using local time
@@ -2005,6 +2007,8 @@ function HomeTab({ isBusiness, user, recipients, doctors, appointments, logistic
     .filter(a => apptMs(a) >= now)
     .sort((a, b) => apptMs(a) - apptMs(b));
   const [activeAppt, setActiveAppt] = useState(null);
+  // A new personal account sees one first step, not two empty lists
+  const noOneYet = people && recipients.length === 0 && sorted.length === 0;
 
   function fmtDate(d) {
     const dt = new Date(d + "T00:00:00");
@@ -2095,14 +2099,16 @@ function HomeTab({ isBusiness, user, recipients, doctors, appointments, logistic
         </div>
       )}
 
+      {people}
+
       {/* Upcoming appointments */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "8px 0" }}>
+      {!noOneYet && <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "8px 0" }}>
         <p style={{ fontSize: 14, fontWeight: 600, color: C.muted, fontFamily: sans }}>Upcoming appointments</p>
         <button onClick={onShowAddEvent} style={{ display: "flex", alignItems: "center", gap: 4, minHeight: 36, background: "none", border: "none", padding: 0, fontSize: 15, fontWeight: 600, color: C.lavender, fontFamily: sans, cursor: "pointer" }}>
           <Plus size={14} /> Add event
         </button>
-      </div>
-      {sorted.length === 0 ? (
+      </div>}
+      {noOneYet ? null : sorted.length === 0 ? (
         <div style={{ ...listCard }}>
           <EmptyState size="sm" icon={CalendarDays} title="No upcoming appointments"
             body="Add visits for the people you care for and they'll show up here." actionLabel="Add event" onAction={() => onShowAddEvent()} />
@@ -5529,7 +5535,7 @@ function SupportSection({ onBack }) {
 
 // ─── CARE TAB ─────────────────────────────────────────────────────────────────
 
-function CareTab({ recipients, onSelect, onAdd, onDelete }) {
+function CareTab({ embedded = false, recipients, onSelect, onAdd, onDelete }) {
   const [showAdd, setShowAdd] = useState(false);
   const BLANK_CT = { name:"", nickname:"", birthdate:"", relationship:"", email:"", phone:"", street:"", city:"", state:"", zip:"", facilityType:null, conditions:[], medications:[], insurancePlans:[], notes:"", importantNumbers:[], photo:null, mobility:[] };
   const [form, setForm]       = useState(BLANK_CT);
@@ -5554,14 +5560,21 @@ function CareTab({ recipients, onSelect, onAdd, onDelete }) {
   }
 
   return (
-    <div style={{ padding:"20px 18px 8px" }}>
+    <div style={{ padding: embedded ? 0 : "20px 18px 8px" }}>
       {/* Recipients */}
-      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:16 }}>
+      {embedded ? recipients.length > 0 && (
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "8px 0" }}>
+          <h2 style={{ fontSize: 14, fontWeight: 600, color: C.muted, fontFamily: sans }}>People I'm caring for</h2>
+          <button onClick={() => setShowAdd(true)} style={{ display: "flex", alignItems: "center", gap: 4, minHeight: 36, background: "none", border: "none", padding: 0, fontSize: 15, fontWeight: 600, color: C.lavender, fontFamily: sans, cursor: "pointer" }}>
+            <Plus size={14} /> Add person
+          </button>
+        </div>
+      ) : <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:16 }}>
         <h1 style={{ fontSize:24, fontWeight:600, color:C.text, fontFamily:serif, letterSpacing:-0.5 }}>Care</h1>
         <button onClick={() => setShowAdd(true)} style={{ background:C.roseLight, border:"none", color:C.roseDark, fontSize:14, fontWeight:600, fontFamily:sans, cursor:"pointer", display:"flex", alignItems:"center", gap:4, borderRadius:20, padding:"7px 14px" }}>
           <Plus size={14}/> Add
         </button>
-      </div>
+      </div>}
 
       {recipients.length === 0 && (
         <EmptyState art="people" title="Who are you caring for?"
@@ -5596,7 +5609,7 @@ function CareTab({ recipients, onSelect, onAdd, onDelete }) {
         </div>
       ))}
 
-      {recipients.length > 0 && <button onClick={() => setShowAdd(true)} style={{ width:"100%", border:`1.5px dashed ${C.border}`, borderRadius:22, padding:"12px 18px", background:"none", color:C.mutedLight, fontSize:14, fontFamily:sans, cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center", gap:8, marginBottom:8 }}>
+      {!embedded && recipients.length > 0 && <button onClick={() => setShowAdd(true)} style={{ width:"100%", border:`1.5px dashed ${C.border}`, borderRadius:22, padding:"12px 18px", background:"none", color:C.mutedLight, fontSize:14, fontFamily:sans, cursor:"pointer", display:"flex", alignItems:"center", justifyContent:"center", gap:8, marginBottom:8 }}>
         <Plus size={16}/> Add a care recipient
       </button>}
 
@@ -5691,7 +5704,9 @@ export default function AidenApp() {
   const [reloadKey, setReloadKey]     = useState(0);
   const [notice, setNotice]           = useState(null);  // { text } — transient banner
   const [dataLoading, setDataLoading] = useState(false);
-  const [tab, setTab] = useState("home");
+  const [chosenTab, setTab] = useState("home");
+  // Personal accounts have Home and Care in one page, called Care
+  const tab = chosenTab === "home" && !orgInfo ? "care" : chosenTab;
   const [selRecipient, setSelRecipient] = useState(null);
   const [showRecipients, setShowRecipients] = useState(false);
   const [recipients, setRecipients] = useState([]);
@@ -5708,6 +5723,9 @@ export default function AidenApp() {
   const [doseSync, setDoseSync]         = useState('loading'); // loading | ready | offline | error
   const [today, setToday]               = useState(todayStr);
   const [showTodayMeds, setShowTodayMeds] = useState(false);
+  const scrollRef = useRef(null);
+  // Every page shares one scroll area, so start each at its top
+  useEffect(() => { scrollRef.current?.scrollTo(0, 0); }, [tab, selRecipient?.id, showTodayMeds, showAddEvent]);
   const [notificationRole, setNotificationRole]     = useState('caretaker');
   const [notificationPhone, setNotificationPhone]   = useState('');
   const [reminderMethods, setReminderMethods]       = useState(['email']);
@@ -6605,17 +6623,23 @@ export default function AidenApp() {
   if (dataLoading || !orgResolved) return <SplashScreen subtitle="Setting up your account…" />;
 
   // ── Render ───────────────────────────────────────────────────────────────────
+  const homePage = people => (
+    <HomeTab people={people} isBusiness={!!orgInfo} user={user} recipients={recipients} doctors={doctors} appointments={appointments} logistics={logistics} medications={medications} medLog={medLog} syncState={doseSync} onGoToMeds={() => setShowTodayMeds(true)} onSelect={r => { setSelRecipient(r); setTab("care"); }} onGoToList={() => setTab("todo")} onShowAddEvent={() => setShowAddEvent(true)} notificationRole={notificationRole} reminderMethods={reminderMethods} onOpenSettings={() => setShowProfile(true)} onUpdateAppt={updateAppointment} onDeleteAppt={deleteAppointment} />
+  );
+
   function renderContent() {
     if (showAddEvent) return <AddEventScreen onBack={() => { setShowAddEvent(false); setAddEventDefaultDate(null); }} onSave={handleAddAppointments} recipients={recipients} doctors={doctors} reminderMethods={reminderMethods} defaultDate={addEventDefaultDate} isBusiness={!!orgInfo} />;
 
     // Care tab — recipients list, profiles, and resources (insurance etc.)
     if (tab === "care" || showRecipients) {
       if (selRecipient) return <RecipientProfile r={selRecipient} recipients={recipients} onBack={() => { setSelRecipient(null); }} onUpdate={updateRecipient} onDelete={deleteRecipient} doctors={doctors} onAddDoctor={addDoctor} onUpdateDoctor={updateDoctor} onDeleteDoctor={deleteDoctor} appointments={appointments} medSchedules={medSchedules} onSaveMedSchedule={saveMedSchedule} onDeleteMedSchedule={deleteMedSchedule} onLogMedication={logMedication} careChanges={careChanges} onAddCareChange={addCareChange} onDeleteCareChange={deleteCareChange} medications={medications} onAddMed={addMedication} onUpdateMed={updateMedication} onDeleteMed={deleteMedication} resources={resources} onAddResource={addResource} onUpdateResource={updateResource} onDeleteResource={deleteResource} />;
-      return <CareTab recipients={recipients} onSelect={r => setSelRecipient(r)} onAdd={addRecipient} onDelete={deleteRecipient} />;
+      const list = <CareTab embedded={!orgInfo} recipients={recipients} onSelect={r => setSelRecipient(r)} onAdd={addRecipient} onDelete={deleteRecipient} />;
+      if (orgInfo) return list;
+      if (!showTodayMeds) return homePage(list);
     }
 
     if (showTodayMeds) return <TodayMedsView medications={medications} recipients={recipients} medLog={medLog} syncState={doseSync} userId={user.uid} shared={!!orgInfo} onToggle={toggleMedLog} onSetStatus={setDoseStatus} onUpdateDose={updateDoseLog} onBack={() => setShowTodayMeds(false)} />;
-    if (tab === "home") return <HomeTab isBusiness={!!orgInfo} user={user} recipients={recipients} doctors={doctors} appointments={appointments} logistics={logistics} medications={medications} medLog={medLog} syncState={doseSync} onGoToMeds={() => setShowTodayMeds(true)} onSelect={r => { setSelRecipient(r); setTab("care"); }} onGoToList={() => setTab("todo")} onShowAddEvent={() => setShowAddEvent(true)} notificationRole={notificationRole} reminderMethods={reminderMethods} onOpenSettings={() => setShowProfile(true)} onUpdateAppt={updateAppointment} onDeleteAppt={deleteAppointment} />;
+    if (tab === "home") return homePage();
     if (tab === "calendar")  return <CalendarTab isBusiness={!!orgInfo} appointments={appointments} recipients={recipients} doctors={doctors} onShowAddEvent={(date) => { setAddEventDefaultDate(date || null); setShowAddEvent(true); }} onUpdateAppt={updateAppointment} onDeleteAppt={deleteAppointment} />;
     if (tab === "todo")      return <ListTab logistics={logistics} onUpdateLogistic={updateLogisticItem} onAddLogistic={addLogisticItem} recipients={recipients} user={user} />;
     if (tab === "resources") return <ResourcesTab resources={resources} onAdd={addResource} onUpdate={updateResource} onDelete={deleteResource} recipients={recipients} user={user} />;
@@ -6644,7 +6668,7 @@ export default function AidenApp() {
       {/* App header */}
       {!showAddEvent && !(tab === "care" && selRecipient) && (
         <div style={{ background: GRAD, paddingTop: 8, paddingLeft: 24, paddingRight: 24, paddingBottom: 8, display: "flex", justifyContent: "space-between", alignItems: "center", flexShrink: 0 }}>
-          <button onClick={() => { setTab("home"); setSelRecipient(null); setShowRecipients(false); }} style={{ background: "none", border: "none", cursor: "pointer", padding: 0, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 2 }}>
+          <button onClick={() => { setTab("home"); setSelRecipient(null); setShowRecipients(false); setShowTodayMeds(false); }} style={{ background: "none", border: "none", cursor: "pointer", padding: 0, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 2 }}>
             <svg width="72" height="32" viewBox="0 0 138 61" fill="none" xmlns="http://www.w3.org/2000/svg">
               <path d="M8.704 60.48C6.05867 60.48 3.94667 59.52 2.368 57.6C0.789333 55.68 0 53.1627 0 50.048C0 46.6347 0.789333 43.4133 2.368 40.384C3.94667 37.312 6.03733 34.8587 8.64 33.024C11.2853 31.1467 14.08 30.208 17.024 30.208C17.9627 30.208 18.5813 30.4 18.88 30.784C19.2213 31.1253 19.4987 31.7653 19.712 32.704C20.608 32.5333 21.5467 32.448 22.528 32.448C24.6187 32.448 25.664 33.1947 25.664 34.688C25.664 35.584 25.344 37.7173 24.704 41.088C23.7227 45.9947 23.232 49.408 23.232 51.328C23.232 51.968 23.3813 52.48 23.68 52.864C24.0213 53.248 24.448 53.44 24.96 53.44C25.7707 53.44 26.752 52.928 27.904 51.904C29.056 50.8373 30.6133 49.1307 32.576 46.784C33.088 46.1867 33.664 45.888 34.304 45.888C34.8587 45.888 35.2853 46.144 35.584 46.656C35.9253 47.168 36.096 47.872 36.096 48.768C36.096 50.4747 35.6907 51.7973 34.88 52.736C33.1307 54.912 31.2747 56.7467 29.312 58.24C27.3493 59.7333 25.4507 60.48 23.616 60.48C22.208 60.48 20.9067 60.0107 19.712 59.072C18.56 58.0907 17.6853 56.768 17.088 55.104C14.8693 58.688 12.0747 60.48 8.704 60.48ZM11.008 54.016C11.9467 54.016 12.8427 53.4613 13.696 52.352C14.5493 51.2427 15.168 49.7707 15.552 47.936L17.92 36.16C16.128 36.2027 14.464 36.8853 12.928 38.208C11.4347 39.488 10.24 41.1947 9.344 43.328C8.448 45.4613 8 47.7227 8 50.112C8 51.4347 8.256 52.416 8.768 53.056C9.32267 53.696 10.0693 54.016 11.008 54.016Z" fill="#D29C9C"/>
               <path d="M38.7665 60.48C35.9932 60.48 33.9665 59.4987 32.6865 57.536C31.4492 55.5733 30.8305 52.9707 30.8305 49.728C30.8305 47.808 31.0652 45.3547 31.5345 42.368C32.0465 39.3387 32.6865 36.5227 33.4545 33.92C33.8385 32.5547 34.3505 31.616 34.9905 31.104C35.6305 30.592 36.6545 30.336 38.0625 30.336C40.2385 30.336 41.3265 31.0613 41.3265 32.512C41.3265 33.5787 40.9212 36.0533 40.1105 39.936C39.0865 44.6293 38.5745 47.808 38.5745 49.472C38.5745 50.752 38.7452 51.7333 39.0865 52.416C39.4278 53.0987 40.0038 53.44 40.8145 53.44C41.5825 53.44 42.5425 52.9067 43.6945 51.84C44.8465 50.7733 46.3825 49.088 48.3025 46.784C48.8145 46.1867 49.3905 45.888 50.0305 45.888C50.5852 45.888 51.0118 46.144 51.3105 46.656C51.6518 47.168 51.8225 47.872 51.8225 48.768C51.8225 50.4747 51.4172 51.7973 50.6065 52.736C46.3825 57.8987 42.4358 60.48 38.7665 60.48Z" fill="#D29C9C"/>
@@ -6683,7 +6707,7 @@ export default function AidenApp() {
       )}
 
       {/* Scrollable content */}
-      <div style={{ flex: 1, overflowY: "auto", background: C.bgWarm, display: "flex", flexDirection: "column" }}>
+      <div ref={scrollRef} style={{ flex: 1, overflowY: "auto", background: C.bgWarm, display: "flex", flexDirection: "column" }}>
         {renderContent()}
       </div>
 
@@ -6716,10 +6740,10 @@ export default function AidenApp() {
       {/* Bottom nav — hidden while the new event form is open. The other pop-ups cover it. */}
       {!showAddEvent && (
         <div className="tabbar" style={{ background: "#ffffff", display: "flex", padding: "8px 8px max(8px, env(safe-area-inset-bottom, 0px))", flexShrink: 0 }}>
-          {NAV.map(({ id, Icon, label }) => {
+          {NAV.filter(n => orgInfo || n.id !== "home").map(({ id, Icon, label }) => {
             const active = tab === id;
             return (
-              <button key={id} onClick={() => { setTab(id); if (id !== "home") setSelRecipient(null); }} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", alignItems: "center", gap: 3, background: "none", border: "none", cursor: "pointer", padding: "4px 0" }}>
+              <button key={id} onClick={() => { setTab(id); setShowTodayMeds(false); if (id !== "home") setSelRecipient(null); }} style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", alignItems: "center", gap: 3, background: "none", border: "none", cursor: "pointer", padding: "4px 0" }}>
                 <div style={{ width: 48, height: 32, display: "flex", alignItems: "center", justifyContent: "center", border: `1px solid ${active ? C.plum : "transparent"}`, borderRadius: 999 }}>
                   <Icon size={20} color={active ? C.plum : C.muted} strokeWidth={active ? 2.2 : 1.8} />
                 </div>
