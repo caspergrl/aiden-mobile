@@ -12,35 +12,50 @@ const SEND_ERRORS = {
   'auth/network-request-failed':    'Check your internet connection and try again.',
 };
 
+const CHECK_MS = 4000;
+
 // Every Aiden account needs a verified email before it can open the app
 // (the web app has the same screen). onVerified is called once it is.
 export default function VerifyEmailScreen({ user, onVerified }) {
-  const [checking, setChecking] = useState(false);
+  const [offline, setOffline]   = useState(false);
   const [sending, setSending]   = useState(false);
   const [cooldown, setCooldown] = useState(false);
   const [message, setMessage]   = useState(null); // { error, text }
   const cooldownTimer = useRef(null);
   useEffect(() => () => clearTimeout(cooldownTimer.current), []);
 
-  async function check({ quiet = false } = {}) {
-    if (!quiet) { setChecking(true); setMessage(null); }
-    try {
-      await user.reload();
-      if (user.emailVerified) { await onVerified(); return; }
-      if (!quiet) setMessage({ error: true, text: "Your email isn't verified yet. Open the link we sent you, then try again." });
-    } catch (e) {
-      console.error('Verification check failed:', e?.code, e?.message);
-      if (!quiet) setMessage({ error: true, text: "We couldn't check your email status. Check your internet connection and try again." });
-    }
-    if (!quiet) setChecking(false);
-  }
+  const verified = useRef(onVerified);
+  useEffect(() => { verified.current = onVerified; });
 
-  // Coming back from the mail app: check without making them tap anything
+  // Move on by itself once the link has been opened, on this phone or another
+  // device: check when they come back to the app, and every few seconds while
+  // this screen is showing.
   useEffect(() => {
-    const onVisible = () => { if (document.visibilityState === 'visible') check({ quiet: true }); };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
-  }, [user]); // eslint-disable-line react-hooks/exhaustive-deps
+    let checking = false, stopped = false;
+    async function check() {
+      if (checking || stopped || document.visibilityState !== 'visible') return;
+      checking = true;
+      try {
+        await user.reload();
+        if (stopped) return;
+        if (user.emailVerified) await verified.current();
+        if (!stopped) setOffline(false);
+      } catch (e) {
+        console.error('Verification check failed:', e?.code, e?.message);
+        if (!stopped) setOffline(true);
+      } finally {
+        checking = false;
+      }
+    }
+    check();
+    const timer = setInterval(check, CHECK_MS);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [user]);
 
   async function resend() {
     setSending(true); setMessage(null);
@@ -65,16 +80,16 @@ export default function VerifyEmailScreen({ user, onVerified }) {
         </div>
         <h1 style={{ fontFamily: serif, fontSize: 26, fontWeight: 400, margin: '0 0 12px' }}>Verify your email</h1>
         <p style={{ fontSize: 16, color: C.muted, lineHeight: 1.6, margin: '0 0 24px' }}>
-          We sent a link to <strong style={{ color: C.text, overflowWrap: 'anywhere' }}>{user.email}</strong>. Open it, then come back here. If you don't see it, check your spam or junk folder.
+          We sent a link to <strong style={{ color: C.text, overflowWrap: 'anywhere' }}>{user.email}</strong>. Open it and Aiden will continue by itself. If you don't see it, check your spam or junk folder.
         </p>
         <div aria-live="polite">
+          {offline && (
+            <p style={{ fontSize: 15, lineHeight: 1.5, color: C.text, background: C.lavenderLight, borderRadius: 12, padding: '12px 16px', margin: '0 0 16px' }}>We're having trouble checking your email status. Check your internet connection. We'll keep trying.</p>
+          )}
           {message && (
             <p style={{ fontSize: 15, lineHeight: 1.5, color: message.error ? C.rose : C.sage, background: message.error ? '#FBF3F3' : '#F1F6F0', borderRadius: 12, padding: '12px 16px', margin: '0 0 16px' }}>{message.text}</p>
           )}
         </div>
-        <button onClick={() => check()} disabled={checking} style={{ ...button, background: C.rose, color: '#fff', border: 'none', marginBottom: 12 }}>
-          {checking ? 'Checking…' : "I've verified my email"}
-        </button>
         <button onClick={resend} disabled={sending || cooldown} style={{ ...button, background: '#fff', color: sending || cooldown ? C.muted : C.text, border: `1px solid ${C.border}`, marginBottom: 12 }}>
           {sending ? 'Sending…' : cooldown ? 'You can resend in a minute' : 'Resend the email'}
         </button>
