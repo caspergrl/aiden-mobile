@@ -16,13 +16,17 @@ const ERR_FIELD = {
   'auth/invalid-credential':   'password',
 };
 
-export default function AuthScreen() {
+// Same wording as the web app
+const DISABLED_MSG = 'This account has been disabled. If you think this is a mistake, please contact us.';
+
+// accountDisabled: the app just signed them out because an admin disabled the account
+export default function AuthScreen({ accountDisabled = false }) {
   const [mode, setMode] = useState('signin'); // 'signin' | 'signup' | 'forgot'
   const [audience, setAudience] = useState('individuals'); // 'individuals' | 'businesses'
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState(accountDisabled ? DISABLED_MSG : '');
   const [resetSent, setResetSent] = useState(false);
   const [serverErr, setServerErr] = useState({ field: null, msg: '' });
   const srv = f => (serverErr.field === f ? serverErr.msg : '');
@@ -88,6 +92,7 @@ export default function AuthScreen() {
         'auth/weak-password': 'Password must be at least 6 characters.',
         'auth/invalid-email': 'Please enter a valid email address.',
         'auth/invalid-credential': 'Incorrect email or password.',
+        'auth/user-disabled': DISABLED_MSG,
         'auth/timeout': 'Connection timed out. Check your network and try again.',
       };
       showAuthError(e.code, msgs[e.code] || `Something went wrong (${e.code || e.message}). Please try again.`);
@@ -227,7 +232,7 @@ export default function AuthScreen() {
                 </div>
 
                 {error && (
-                  <p style={{ fontSize: 13, color: '#904848', fontFamily: sans, marginBottom: 12, padding: '8px 12px', background: '#fdf6f5', borderRadius: 8 }}>{error}</p>
+                  <p role="alert" style={{ fontSize: 13, color: '#904848', fontFamily: sans, marginBottom: 12, padding: '8px 12px', background: '#fdf6f5', borderRadius: 8 }}>{error}</p>
                 )}
 
                 <button
@@ -292,7 +297,7 @@ export default function AuthScreen() {
             )}
 
             {error && (
-              <p style={{ fontSize: 13, color: '#904848', fontFamily: sans, marginBottom: 12, padding: '8px 12px', background: '#fdf6f5', borderRadius: 8, marginTop: 8 }}>{error}</p>
+              <p role="alert" style={{ fontSize: 13, color: '#904848', fontFamily: sans, marginBottom: 12, padding: '8px 12px', background: '#fdf6f5', borderRadius: 8, marginTop: 8 }}>{error}</p>
             )}
 
             <button
