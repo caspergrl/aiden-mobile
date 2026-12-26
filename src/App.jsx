@@ -11,6 +11,8 @@ import { getFunctions, httpsCallable } from 'firebase/functions';
 import { CARE_TEAM_ROLES, isSharedWithAll, memberRecipientIds, memberAppliesTo, sharingFields, withoutRecipient, sharingLabel } from './careTeam';
 import { Confetti, TodoDone } from './Celebration';
 import DoseConfirmed from './DoseConfirmed';
+import PlacesInput from './PlacesInput';
+import { careTeamPlaces } from './places';
 import { US_STATES, parseAddress, addressParts, addressRecord } from './address';
 import { useFieldErrors, FieldError, errBorder, ERROR_RED, requiredError, phoneError, emailError, zipError, urlError, firstError } from './validation';
 import { auth, db, storage } from './firebase';
@@ -1411,107 +1413,6 @@ function NotificationSettingsSheet({ role, phone, reminderMethods, onSave, onClo
 }
 
 // ─── PLACES AUTOCOMPLETE INPUT ────────────────────────────────────────────────
-const MAPS_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
-
-function PlacesInput({ value, onChange, onSelect, placeholder, style }) {
-  const [suggestions, setSuggestions] = useState([]);
-  const [open, setOpen]               = useState(false);
-  const [userPos, setUserPos]         = useState(null);
-  const debounce     = useRef(null);
-  const containerRef = useRef(null);
-
-  useEffect(() => {
-    navigator.geolocation?.getCurrentPosition(
-      pos => setUserPos({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-      () => {}
-    );
-  }, []);
-
-  useEffect(() => {
-    const handler = e => {
-      if (containerRef.current && !containerRef.current.contains(e.target)) setOpen(false);
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, []);
-
-  function handleChange(e) {
-    const val = e.target.value;
-    onChange(val);
-    if (!MAPS_KEY || val.length < 3) { setSuggestions([]); setOpen(false); return; }
-    clearTimeout(debounce.current);
-    debounce.current = setTimeout(() => fetchSuggestions(val), 250);
-  }
-
-  async function fetchSuggestions(input) {
-    try {
-      const body = { input };
-      if (userPos) {
-        body.locationBias = {
-          circle: { center: { latitude: userPos.lat, longitude: userPos.lng }, radius: 50000 },
-        };
-      }
-      const res = await fetch('https://places.googleapis.com/v1/places:autocomplete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': MAPS_KEY },
-        body: JSON.stringify(body),
-      });
-      const data = await res.json();
-      const items = (data.suggestions || [])
-        .map(s => s.placePrediction?.text?.text)
-        .filter(Boolean)
-        .slice(0, 5);
-      setSuggestions(items);
-      setOpen(items.length > 0);
-    } catch {
-      setSuggestions([]);
-      setOpen(false);
-    }
-  }
-
-  function select(text) {
-    (onSelect || onChange)(text);
-    setSuggestions([]);
-    setOpen(false);
-  }
-
-  return (
-    <div ref={containerRef} style={{ position: 'relative' }}>
-      <input
-        value={value}
-        onChange={handleChange}
-        onFocus={() => suggestions.length > 0 && setOpen(true)}
-        placeholder={placeholder}
-        autoComplete="off"
-        style={style}
-      />
-      {open && suggestions.length > 0 && (
-        <div style={{
-          position: 'absolute', top: 'calc(100% + 4px)', left: 0, right: 0, zIndex: 2000,
-          background: '#fff', border: `1px solid ${C.border}`, borderRadius: 14,
-          boxShadow: '0 4px 20px rgba(0,0,0,0.13)', overflow: 'hidden',
-        }}>
-          {suggestions.map((s, i) => (
-            <button
-              key={i}
-              onMouseDown={() => select(s)}
-              style={{
-                width: '100%', padding: '11px 14px', background: 'none', border: 'none',
-                borderBottom: i < suggestions.length - 1 ? `1px solid ${C.border}` : 'none',
-                cursor: 'pointer', textAlign: 'left', fontSize: 14, color: C.text,
-                fontFamily: sans, display: 'flex', alignItems: 'center', gap: 8,
-              }}
-            >
-              <MapPin size={12} color={C.mutedLight} style={{ flexShrink: 0 }} />
-              {s}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 // ─── APPOINTMENT SHARE SHEET ──────────────────────────────────────────────────
 function ApptShareSheet({ appt, recipients, onClose }) {
   const [copied, setCopied] = useState(false);
@@ -1579,7 +1480,7 @@ function cleanLocation(loc) {
   return loc ? loc.replace(/\s*[–—-]\s*type address manually/gi, '').trim() : loc;
 }
 
-function AppointmentSheet({ appt, recipients, onUpdate, onDelete, onClose }) {
+function AppointmentSheet({ appt, recipients, doctors, onUpdate, onDelete, onClose }) {
   const [mode, setMode] = useState('view'); // 'view' | 'edit'
   const [buf, setBuf] = useState({ ...appt });
   const [showShareSheet, setShowShareSheet] = useState(false);
@@ -1709,7 +1610,7 @@ function AppointmentSheet({ appt, recipients, onUpdate, onDelete, onClose }) {
               </div>
               <div>
                 <p style={{ fontSize:14, fontWeight:700, color:C.mutedLight, fontFamily:sans, marginBottom:6 }}>Location</p>
-                <PlacesInput value={cleanLocation(buf.location)||''} onChange={v=>setBuf(b=>({...b,location:v}))} placeholder="Optional" style={{ width:"100%", background:"#f7f5f2", border:`1px solid ${C.border}`, borderRadius:10, padding:"10px 12px", fontSize:15, fontFamily:sans, color:C.text, outline:"none", boxSizing:"border-box" }}/>
+                <PlacesInput value={cleanLocation(buf.location)||''} onChange={v=>setBuf(b=>({...b,location:v}))} saved={careTeamPlaces(doctors, buf.recipientId)} placeholder="Search or type an address" style={{ width:"100%", background:"#f7f5f2", border:`1px solid ${C.border}`, borderRadius:10, padding:"10px 12px", fontSize:15, fontFamily:sans, color:C.text, outline:"none", boxSizing:"border-box" }}/>
               </div>
               <div>
                 <p style={{ fontSize:14, fontWeight:700, color:C.mutedLight, fontFamily:sans, marginBottom:6 }}>Doctor</p>
@@ -2069,7 +1970,7 @@ function TodayMedsView({ medications, recipients, medLog, syncState, userId, sha
 
 // ─── HOME TAB ──────────────────────────────────────────────────────────────────
 
-function HomeTab({ user, recipients, appointments, logistics, medications, medLog, syncState, onGoToMeds, onSelect, onGoToList, onShowAddEvent, notificationRole, reminderMethods, onOpenSettings, onUpdateAppt, onDeleteAppt }) {
+function HomeTab({ user, recipients, doctors, appointments, logistics, medications, medLog, syncState, onGoToMeds, onSelect, onGoToList, onShowAddEvent, notificationRole, reminderMethods, onOpenSettings, onUpdateAppt, onDeleteAppt }) {
   const pending = logistics.filter(l => !l.completed).length;
 
   // Parse appointment date+time to ms using local time
@@ -2202,6 +2103,7 @@ function HomeTab({ user, recipients, appointments, logistics, medications, medLo
         <AppointmentSheet
           appt={activeAppt}
           recipients={recipients}
+          doctors={doctors}
           onUpdate={(id, updates) => { onUpdateAppt?.(id, updates); setActiveAppt(null); }}
           onDelete={(id) => { onDeleteAppt?.(id); setActiveAppt(null); }}
           onClose={() => setActiveAppt(null)}
@@ -2365,7 +2267,7 @@ function RecipientInfoFields({ values, onChange, errors = {} }) {
       <EditInput type="tel" value={values.phone ?? ""} onChange={v => onChange({ phone: v })} placeholder="Phone" error={errors.phone ?? ""} />
       <div>
         <PlacesInput value={values.street ?? ""} onChange={v => onChange({ street: v })}
-          onSelect={text => onChange(parseAddress(text))}
+          onSelect={(text, place) => onChange(parseAddress(place.address || text))}
           placeholder={errors.street === undefined ? "Street address" : "Street address *"} style={{ ...field, ...errBorder(errors.street) }} />
         <FieldError msg={errors.street} />
       </div>
@@ -3850,7 +3752,7 @@ const EVENT_TYPES = [
 const CAL_DAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 
 
-function AddEventScreen({ onBack, onSave, recipients, reminderMethods = ['email'], defaultDate }) {
+function AddEventScreen({ onBack, onSave, recipients, doctors, reminderMethods = ['email'], defaultDate }) {
   const now = new Date();
   const todayStr = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;
   const [recipientId, setRecipientId] = useState(recipients[0]?.id || "myself");
@@ -4010,7 +3912,8 @@ function AddEventScreen({ onBack, onSave, recipients, reminderMethods = ['email'
               <PlacesInput
                 value={location}
                 onChange={setLocation}
-                placeholder="Clinic name or address"
+                saved={careTeamPlaces(doctors, recipientId)}
+                placeholder="Search or type an address"
                 style={{ ...inputStyle, marginBottom: 8 }}
               />
               <input
@@ -4061,7 +3964,7 @@ function AddEventScreen({ onBack, onSave, recipients, reminderMethods = ['email'
 
 // ─── CALENDAR TAB ──────────────────────────────────────────────────────────────
 
-function CalendarTab({ appointments, recipients, onShowAddEvent, onUpdateAppt, onDeleteAppt }) {
+function CalendarTab({ appointments, recipients, doctors, onShowAddEvent, onUpdateAppt, onDeleteAppt }) {
   // Always use the real current date
   const nowRef = useRef(new Date());
   const now = nowRef.current;
@@ -4300,6 +4203,7 @@ function CalendarTab({ appointments, recipients, onShowAddEvent, onUpdateAppt, o
         <AppointmentSheet
           appt={activeAppt}
           recipients={recipients}
+          doctors={doctors}
           onUpdate={(id, updates) => { onUpdateAppt?.(id, updates); setActiveAppt(null); }}
           onDelete={(id) => { onDeleteAppt?.(id); setActiveAppt(null); }}
           onClose={() => setActiveAppt(null)}
@@ -4361,6 +4265,7 @@ function CalendarTab({ appointments, recipients, onShowAddEvent, onUpdateAppt, o
         <AppointmentSheet
           appt={activeAppt}
           recipients={recipients}
+          doctors={doctors}
           onUpdate={(id, updates) => { onUpdateAppt?.(id, updates); setActiveAppt(null); }}
           onDelete={(id) => { onDeleteAppt?.(id); setActiveAppt(null); }}
           onClose={() => setActiveAppt(null)}
@@ -6657,7 +6562,7 @@ export default function AidenApp() {
 
   // ── Render ───────────────────────────────────────────────────────────────────
   function renderContent() {
-    if (showAddEvent) return <AddEventScreen onBack={() => { setShowAddEvent(false); setAddEventDefaultDate(null); }} onSave={handleAddAppointments} recipients={recipients} reminderMethods={reminderMethods} defaultDate={addEventDefaultDate} />;
+    if (showAddEvent) return <AddEventScreen onBack={() => { setShowAddEvent(false); setAddEventDefaultDate(null); }} onSave={handleAddAppointments} recipients={recipients} doctors={doctors} reminderMethods={reminderMethods} defaultDate={addEventDefaultDate} />;
 
     // Care tab — recipients list, profiles, and resources (insurance etc.)
     if (tab === "care" || showRecipients) {
@@ -6666,8 +6571,8 @@ export default function AidenApp() {
     }
 
     if (showTodayMeds) return <TodayMedsView medications={medications} recipients={recipients} medLog={medLog} syncState={doseSync} userId={user.uid} shared={!!orgInfo} onToggle={toggleMedLog} onSetStatus={setDoseStatus} onUpdateDose={updateDoseLog} onBack={() => setShowTodayMeds(false)} />;
-    if (tab === "home") return <HomeTab user={user} recipients={recipients} appointments={appointments} logistics={logistics} medications={medications} medLog={medLog} syncState={doseSync} onGoToMeds={() => setShowTodayMeds(true)} onSelect={r => { setSelRecipient(r); setTab("care"); }} onGoToList={() => setTab("todo")} onShowAddEvent={() => setShowAddEvent(true)} notificationRole={notificationRole} reminderMethods={reminderMethods} onOpenSettings={() => setShowProfile(true)} onUpdateAppt={updateAppointment} onDeleteAppt={deleteAppointment} />;
-    if (tab === "calendar")  return <CalendarTab appointments={appointments} recipients={recipients} onShowAddEvent={(date) => { setAddEventDefaultDate(date || null); setShowAddEvent(true); }} onUpdateAppt={updateAppointment} onDeleteAppt={deleteAppointment} />;
+    if (tab === "home") return <HomeTab user={user} recipients={recipients} doctors={doctors} appointments={appointments} logistics={logistics} medications={medications} medLog={medLog} syncState={doseSync} onGoToMeds={() => setShowTodayMeds(true)} onSelect={r => { setSelRecipient(r); setTab("care"); }} onGoToList={() => setTab("todo")} onShowAddEvent={() => setShowAddEvent(true)} notificationRole={notificationRole} reminderMethods={reminderMethods} onOpenSettings={() => setShowProfile(true)} onUpdateAppt={updateAppointment} onDeleteAppt={deleteAppointment} />;
+    if (tab === "calendar")  return <CalendarTab appointments={appointments} recipients={recipients} doctors={doctors} onShowAddEvent={(date) => { setAddEventDefaultDate(date || null); setShowAddEvent(true); }} onUpdateAppt={updateAppointment} onDeleteAppt={deleteAppointment} />;
     if (tab === "todo")      return <ListTab logistics={logistics} onUpdateLogistic={updateLogisticItem} onAddLogistic={addLogisticItem} recipients={recipients} user={user} />;
     if (tab === "resources") return <ResourcesTab resources={resources} onAdd={addResource} onUpdate={updateResource} onDelete={deleteResource} recipients={recipients} user={user} />;
     if (tab === "chat")      return <ChatTab messages={chatMessages} setMessages={setChatMessages} />;
