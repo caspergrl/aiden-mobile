@@ -1,7 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, initializeAuth, indexedDBLocalPersistence, setPersistence, browserLocalPersistence } from 'firebase/auth';
 import { Capacitor } from '@capacitor/core';
-import { getFirestore } from 'firebase/firestore';
+import { getFirestore, initializeFirestore } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 
 const prodConfig = {
@@ -36,5 +36,10 @@ export const auth = Capacitor.isNativePlatform()
   ? initializeAuth(app, { persistence: indexedDBLocalPersistence })
   : getAuth(app);
 if (!Capacitor.isNativePlatform()) setPersistence(auth, browserLocalPersistence).catch(console.error);
-export const db = getFirestore(app);
+// On iOS the web view can hold back the end of a response that stays open, so a
+// read sometimes waited about 30 seconds ("Setting up your account…"). Long
+// polling finishes each response, so its data always arrives.
+export const db = Capacitor.getPlatform() === 'ios'
+  ? initializeFirestore(app, { experimentalForceLongPolling: true })
+  : getFirestore(app);
 export const storage = getStorage(app);
