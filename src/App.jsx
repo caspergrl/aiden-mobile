@@ -1,7 +1,8 @@
 import { useState, useRef, useEffect } from "react";
 import { C, serif, sans, FONTS_URL, GRAD, CARD_SHADOW, CARD_SHADOW_SM } from './theme';
 import { saveTokens, loadTokens, clearTokens } from './secureTokens';
-import { inSpace, spaceMark } from './space';
+import { spaceCol, spaceDoc, spacePath, authorMark, isPersonal } from './space';
+import StaffChats from './StaffChats';
 import AuthScreen from './AuthScreen';
 import VerifyEmailScreen from './VerifyEmailScreen';
 import { ensureVerifiedToken } from './sendVerification';
@@ -624,6 +625,7 @@ function epicAppointmentToAiden(resource) {
 
 function AccountPage({ user, orgInfo, orgRole, notifPrefs, onSaveNotifPrefs, onClose, onSignOut, onRefresh, onGCalConnected, onEpicSynced }) {
   const [subTab, setSubTab] = useState('profile');
+  const [showStaffChats, setShowStaffChats] = useState(false); // business owners only
 
   // Profile state
   const [editingName, setEditingName] = useState(false);
@@ -933,6 +935,11 @@ function AccountPage({ user, orgInfo, orgRole, notifPrefs, onSaveNotifPrefs, onC
         <h1 style={{ fontSize:18, fontWeight:600, fontFamily:serif, color:C.text, margin:0 }}>My Account</h1>
       </div>
 
+      {showStaffChats && orgInfo && orgRole === 'owner' ? (
+        <div style={{ flex:1, overflowY:'auto', paddingBottom:24 }}>
+          <StaffChats user={user} org={orgInfo} onBack={() => setShowStaffChats(false)} />
+        </div>
+      ) : (<>
       {/* Subnav */}
       <div style={{ background:'white', borderBottom:`1px solid ${C.border}`, display:'flex', flexShrink:0 }}>
         {[{ id:'profile', label:'Profile' }, { id:'notifications', label:'Notifications' }, { id:'connections', label:'Connections' }].map(t => (
@@ -1018,6 +1025,11 @@ function AccountPage({ user, orgInfo, orgRole, notifPrefs, onSaveNotifPrefs, onC
               <div style={{ padding:16 }}>
                 <p style={{ fontSize:15, fontWeight:700, color:C.text, fontFamily:sans, marginBottom:3 }}>{orgInfo.name}</p>
                 <p style={{ fontSize:13, color:C.muted, fontFamily:sans }}>Manage your team at aidencare.co/org</p>
+                {orgRole === 'owner' && (
+                  <button onClick={() => setShowStaffChats(true)} style={{ minHeight:44, background:'none', border:'none', color:C.roseDark, fontSize:14, fontWeight:700, fontFamily:sans, cursor:'pointer', padding:0, display:'flex', alignItems:'center', gap:6 }}>
+                    See staff chats <ChevronRight size={16} />
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -1322,6 +1334,7 @@ function AccountPage({ user, orgInfo, orgRole, notifPrefs, onSaveNotifPrefs, onC
 
       {showPrivacy && <LegalDocSheet title="Privacy Policy"   onClose={() => setShowPrivacy(false)}><PrivacyPolicyContent /></LegalDocSheet>}
       {showTerms   && <LegalDocSheet title="Terms of Service" onClose={() => setShowTerms(false)}><TermsContent /></LegalDocSheet>}
+      </>)}
     </div>
   );
 }
@@ -2679,7 +2692,7 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doct
     if (!uid) return;
     setRdocsLoading(true); setRdocError('');
     try {
-      const folder = storageRef(storage, `users/${uid}/documents`);
+      const folder = storageRef(storage, `${spacePath(uid, orgId)}/documents`);
       const result = await listAll(folder);
       const items  = await Promise.all(result.items.map(async itemRef => {
         const [meta, url] = await Promise.all([getMetadata(itemRef), getDownloadURL(itemRef)]);
@@ -2692,11 +2705,14 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doct
           contentType: meta.contentType,
           recipientId: meta.customMetadata?.recipientId || null,
           docType:     meta.customMetadata?.docType || '',
+          createdBy:   meta.customMetadata?.createdBy,
+          createdByName: meta.customMetadata?.createdByName,
+          orgId:       meta.customMetadata?.orgId || null,
           url,
         };
       }));
       items.sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt));
-      setRdocs(items.filter(d => String(d.recipientId) === String(r.id)));
+      setRdocs(items.filter(d => (orgId || isPersonal(d)) && String(d.recipientId) === String(r.id)));
     } catch(e) { console.error('loadRdocs:', e); setRdocError('Could not load documents.'); }
     setRdocsLoading(false);
   }
@@ -2709,9 +2725,9 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doct
     if (!uid) return;
     setRuploading(true); setRdocError('');
     try {
-      const path = `users/${uid}/documents/${Date.now()}_${file.name}`;
+      const path = `${spacePath(uid, orgId)}/documents/${Date.now()}_${file.name}`;
       const fRef = storageRef(storage, path);
-      await uploadBytes(fRef, file, { customMetadata: { originalName: file.name, recipientId: String(r.id), docType: pendingDocType, ...spaceMark(orgId) } });
+      await uploadBytes(fRef, file, { customMetadata: { originalName: file.name, recipientId: String(r.id), docType: pendingDocType, ...authorMark(auth.currentUser, { name: auth.currentUser.displayName }, orgId) } });
       setPendingDocType('');
       await loadRdocs();
     } catch { setRdocError('Upload failed — please try again.'); }
@@ -3753,6 +3769,7 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doct
                         )}
                         <p style={{ fontSize: 14, fontWeight: 500, color: C.text, fontFamily: sans, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{d.name}</p>
                         <p style={{ fontSize: 12, color: C.mutedLight, fontFamily: sans }}>{meta.label}{d.size ? ` · ${fmtDocSize(d.size)}` : ""} · {fmtDocDate(d.uploadedAt)}</p>
+                        <AddedBy item={d} />
                       </div>
                       <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
                         <button onClick={() => { const a = document.createElement("a"); a.href = d.url; a.download = d.name; a.target = "_blank"; a.rel = "noopener noreferrer"; document.body.appendChild(a); a.click(); document.body.removeChild(a); }}
@@ -4388,7 +4405,15 @@ function fmtDocSize(bytes) {
   return `${(b/(1024*1024)).toFixed(1)} MB`;
 }
 
-function ListTab({ logistics, onUpdateLogistic, onAddLogistic, recipients = [], user }) {
+// Who added a business record; personal ones have no author
+function AddedBy({ item }) {
+  if (!item?.createdBy) return null;
+  return <p style={{ fontSize: 12, color: C.muted, fontFamily: sans, marginTop: 4 }}>Added by {item.createdBy === auth.currentUser?.uid ? 'you' : item.createdByName || 'a team member'}</p>;
+}
+
+function ListTab({ logistics: myItems, teamLogistics = null, ownerCanSee = false, onUpdateLogistic, onAddLogistic, recipients = [], user }) {
+  const [showTeam, setShowTeam] = useState(false); // owners only
+  const logistics = showTeam ? teamLogistics : myItems;
   const [adding, setAdding] = useState(false);
   const [confettiKey, setConfettiKey] = useState(0);
   const [newItem, setNewItem] = useState("");
@@ -4444,7 +4469,16 @@ function ListTab({ logistics, onUpdateLogistic, onAddLogistic, recipients = [], 
     <div>
       {confettiKey > 0 && <Confetti key={confettiKey} />}
       <div style={{ padding: "20px 18px 0" }}>
-        <h1 style={{ fontSize: 24, fontWeight: 600, color: C.text, fontFamily: serif, letterSpacing: -0.5, marginBottom: 16 }}>To Do</h1>
+        <h1 style={{ fontSize: 24, fontWeight: 600, color: C.text, fontFamily: serif, letterSpacing: -0.5, marginBottom: ownerCanSee ? 4 : 16 }}>To Do</h1>
+        {ownerCanSee && <p style={{ fontSize: 13, color: C.muted, fontFamily: sans }}>Your organization's owner can also see this list.</p>}
+        {teamLogistics && (
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            {[[false, "My to-dos"], [true, `Team to-dos (${teamLogistics.length})`]].map(([team, label]) => (
+              <button key={label} aria-pressed={showTeam === team} onClick={() => { setShowTeam(team); setAdding(false); cancelEdit(); }}
+                style={{ minHeight: 44, padding: "4px 16px", borderRadius: 22, border: "none", cursor: "pointer", fontSize: 14, fontWeight: 600, fontFamily: sans, background: showTeam === team ? C.roseDark : C.bg, color: showTeam === team ? "white" : C.muted }}>{label}</button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div style={{ padding: "18px 18px" }}>
@@ -4507,6 +4541,7 @@ function ListTab({ logistics, onUpdateLogistic, onAddLogistic, recipients = [], 
                     <div style={{ flex: 1 }}>
                       <p style={{ fontSize: 14, fontWeight: 500, color: C.text, fontFamily: sans, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>{item.title}{item.isSample && <span style={SAMPLE_BADGE_STYLE}>Sample</span>}</p>
                       {item.note && <p style={{ fontSize: 12, color: C.muted, marginTop: 3, fontFamily: sans }}>{item.note}</p>}
+                      {showTeam && <AddedBy item={item} />}
                     </div>
                   )}
                   {!isEditing && (
@@ -4525,6 +4560,8 @@ function ListTab({ logistics, onUpdateLogistic, onAddLogistic, recipients = [], 
               <p style={{ textAlign: "center", color: C.mutedLight, fontSize: 14, fontFamily: sans, padding: "12px 0" }}>
                 {logistics.some(l => l.recipientId === filterRecipId) ? "Everything for this person is done." : "No items for this person."}
               </p>
+            ) : showTeam ? (
+              <p style={{ textAlign: "center", color: C.muted, fontSize: 14, fontFamily: sans, padding: "12px 0" }}>{logistics.length ? "Your team has finished everything." : "Your team has no to-dos yet."}</p>
             ) : !adding && (logistics.length === 0 ? (
               <EmptyState size="sm" icon={ClipboardList} title="Start your to-do list"
                 body="Keep track of the paperwork, calls and errands that come with caregiving — HIPAA forms, power of attorney, insurance reviews and more."
@@ -4550,7 +4587,7 @@ function ListTab({ logistics, onUpdateLogistic, onAddLogistic, recipients = [], 
                   <button onClick={() => { setAdding(false); setNewItem(""); setNewItemRecipId(null); setAddTried(false); }} style={{ flex: 1, background: C.bg, color: C.muted, border: "none", borderRadius: 10, padding: "9px", fontWeight: 500, fontFamily: sans, cursor: "pointer", fontSize: 14 }}>Cancel</button>
                 </div>
               </div>
-            ) : (filterRecipId || incomplete.length > 0) && (
+            ) : !showTeam && (filterRecipId || incomplete.length > 0) && (
               <button onClick={() => setAdding(true)} style={{ marginTop: 8, width: "100%", border: `1.5px solid ${C.rose}`, borderRadius: 18, padding: 14, background: "none", color: C.rose, fontSize: 14, fontFamily: sans, fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: 8 }}>
                 <Plus size={15} /> Add item
               </button>
@@ -4588,6 +4625,7 @@ function ListTab({ logistics, onUpdateLogistic, onAddLogistic, recipients = [], 
                               <div style={{ flex: 1 }}>
                                 <p style={{ fontSize: 14, fontWeight: 400, color: C.mutedLight, fontFamily: sans, display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}><span style={{ textDecoration: "line-through" }}>{item.title}</span>{item.isSample && <span style={SAMPLE_BADGE_STYLE}>Sample</span>}</p>
                                 {item.note && <p style={{ fontSize: 12, color: C.mutedLight, fontFamily: sans, marginTop: 2 }}>{item.note}</p>}
+                                {showTeam && <AddedBy item={item} />}
                               </div>
                               {recip && <MiniAvatar r={recip} size={20} />}
                             </div>
@@ -4627,7 +4665,7 @@ function MobileDocumentsPanel({ recipients = [], user, orgId }) {
     setDocsLoading(true);
     setDocError("");
     try {
-      const folder = storageRef(storage, `users/${user.uid}/documents`);
+      const folder = storageRef(storage, `${spacePath(user.uid, orgId)}/documents`);
       const result = await listAll(folder);
       const items  = await Promise.all(
         result.items.map(async itemRef => {
@@ -4640,13 +4678,15 @@ function MobileDocumentsPanel({ recipients = [], user, orgId }) {
             uploadedAt:  meta.timeCreated,
             contentType: meta.contentType,
             recipientId: meta.customMetadata?.recipientId ? meta.customMetadata.recipientId : null,
+            createdBy:     meta.customMetadata?.createdBy,
+            createdByName: meta.customMetadata?.createdByName,
             orgId:       meta.customMetadata?.orgId || null,
             url,
           };
         })
       );
       items.sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt));
-      setDocs(items.filter(inSpace(orgId)));
+      setDocs(items.filter(d => orgId || isPersonal(d)));
     } catch {
       setDocError("Could not load documents. Check Firebase Storage rules.");
     }
@@ -4660,9 +4700,9 @@ function MobileDocumentsPanel({ recipients = [], user, orgId }) {
     setUploading(true);
     setDocError("");
     try {
-      const path = `users/${user.uid}/documents/${Date.now()}_${file.name}`;
+      const path = `${spacePath(user.uid, orgId)}/documents/${Date.now()}_${file.name}`;
       const fRef = storageRef(storage, path);
-      const customMeta = { originalName: file.name, ...spaceMark(orgId) };
+      const customMeta = { originalName: file.name, ...authorMark(user, { name: user.displayName }, orgId) };
       if (uploadRecipId) customMeta.recipientId = String(uploadRecipId);
       await uploadBytes(fRef, file, { customMetadata: customMeta });
       await loadDocs();
@@ -4760,6 +4800,7 @@ function MobileDocumentsPanel({ recipients = [], user, orgId }) {
                           <div style={{ flex: 1, minWidth: 0 }}>
                             <p style={{ fontSize: 14, fontWeight: 500, color: C.text, fontFamily: sans, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{d.name}</p>
                             <p style={{ fontSize: 12, color: C.mutedLight, fontFamily: sans }}>{meta.label}{d.size ? ` · ${fmtDocSize(d.size)}` : ""} · {fmtDocDate(d.uploadedAt)}</p>
+                            <AddedBy item={d} />
                           </div>
                           {recip && <MiniAvatar r={recip} size={22} />}
                           <div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
@@ -5195,6 +5236,7 @@ function ResourcesTab({ resources, onAdd, onUpdate, onDelete, recipients, user, 
                   {res.description && (
                     <p style={{ fontSize: 13, color: C.muted, fontFamily: sans, lineHeight: 1.5 }}>{res.description}</p>
                   )}
+                  <AddedBy item={res} />
                 </div>
               </div>
 
@@ -6030,7 +6072,7 @@ function AccountApp() {
       if (cancelled) return;
       if (res.failed) { setOrgError(true); setDataLoading(false); return; }
       setOrgInfo(res.org); setOrgRole(res.role);
-      await loadUserData(user.uid, res.org);
+      await loadUserData(user.uid, res.org, { role: res.role });
       if (!cancelled) setOrgResolved(true);
     })();
     return () => { cancelled = true; };
@@ -6064,17 +6106,13 @@ function AccountApp() {
   // their schedules/logs) lives under the organization when the user belongs to
   // one, so the whole team — on web or mobile — sees the same records. Personal
   // data (to-dos, resources) always stays under the user.
-  function orgCol(org, col) {
-    return org?.id
-      ? collection(db, 'organizations', org.id, col)
-      : collection(db, 'users', user.uid, col);
-  }
+  const orgCol = (org, col) => spaceCol(db, user.uid, org?.id, col);
   const sharedCol = col => orgCol(orgInfo, col);
-  function sharedDocRef(col, id) {
-    return orgInfo?.id
-      ? doc(db, 'organizations', orgInfo.id, col, String(id))
-      : doc(db, 'users', user.uid, col, String(id));
-  }
+  const sharedDocRef = (col, id) => spaceDoc(db, user.uid, orgInfo?.id, col, id);
+  const author = org => authorMark(user, { name: user.displayName }, org?.id);
+  // In a business, to-dos are only visible to the person who made them and the owner
+  const isOrgOwner = !!orgInfo && orgRole === 'owner';
+  const myTodos = orgInfo ? logistics.filter(l => l.createdBy === user?.uid) : logistics;
 
   // Roll over to the new day when the app is left open or comes back to the front
   useEffect(() => {
@@ -6138,8 +6176,8 @@ function AccountApp() {
       batch.set(ref, SAMPLE_RECIPIENT);
     }
     if (needTodo) {
-      const ref = doc(collection(db, 'users', uid, 'logistics'));
-      batch.set(ref, { ...SAMPLE_TODO, recipientId: sampleRecipId, ...spaceMark(org?.id) });
+      const ref = doc(orgCol(org, 'logistics'));
+      batch.set(ref, { ...SAMPLE_TODO, recipientId: sampleRecipId, ...author(org) });
     }
     await batch.commit();
   }
@@ -6156,22 +6194,23 @@ function AccountApp() {
   // Sample records are removed once the user adds their first real one.
   function removeSamples(col, items) {
     if (!user) return;
-    const personal = col === 'logistics' || col === 'resources';
     items.forEach(item => {
-      const ref = personal ? doc(db, 'users', user.uid, col, String(item.id)) : sharedDocRef(col, item.id);
+      const ref = sharedDocRef(col, item.id);
       deleteDoc(ref).catch(e => console.error(`Error removing sample ${col}:`, e));
     });
   }
 
   const loadRun = useRef(0);
-  async function loadUserData(uid, org, { quiet = false } = {}) {
+  async function loadUserData(uid, org, { quiet = false, role = orgRole } = {}) {
     const run = ++loadRun.current;
-    const mine = inSpace(org?.id); // person-level records from the other side stay out
+    const mine = r => !!org || isPersonal(r);
+    const seesAllTodos = !org || role === 'owner';
+    const todos = seesAllTodos ? orgCol(org, 'logistics') : query(orgCol(org, 'logistics'), where('createdBy', '==', uid));
     if (!quiet) setDataLoading(true);
     try {
       const [checkRecSnap, checkLogSnap, firstUserSnap] = await Promise.all([
         getDocs(orgCol(org, 'recipients')),
-        getDocs(collection(db, 'users', uid, 'logistics')),
+        getDocs(todos),
         getDoc(doc(db, 'users', uid)),
       ]);
       const firstUserData = firstUserSnap.data() || {};
@@ -6181,7 +6220,7 @@ function AccountApp() {
       // load so this decision is made only once.
       if (!firstUserData.seeded) {
         const needRecipient = checkRecSnap.empty;
-        const needTodo      = !checkLogSnap.docs.some(d => mine(d.data()));
+        const needTodo      = !checkLogSnap.docs.some(d => (org ? d.data().createdBy === uid : isPersonal(d.data())));
         if (firstUserData.orgId && (needRecipient || needTodo)) {
           await seedBusinessSamples(uid, org, { needRecipient, needTodo });
         } else {
@@ -6224,10 +6263,10 @@ function AccountApp() {
       const [recSnap, apptSnap, logSnap, docSnap, medSchedSnap, resSnap, chgSnap, medsSnap] = await Promise.all([
         getDocs(orgCol(org, 'recipients')),
         getDocs(orgCol(org, 'appointments')),
-        getDocs(collection(db, 'users', uid, 'logistics')),
+        getDocs(todos),
         getDocs(orgCol(org, 'doctors')),
         getDocs(orgCol(org, 'medicationSchedules')),
-        getDocs(collection(db, 'users', uid, 'resources')),
+        getDocs(orgCol(org, 'resources')),
         getDocs(orgCol(org, 'careChanges')),
         getDocs(orgCol(org, 'medications')),
       ]);
@@ -6379,22 +6418,22 @@ function AccountApp() {
     setLogistics(prev => prev.map(l => l.id === id ? { ...l, ...updates } : l));
     if (user) {
       try {
-        await updateDoc(doc(db, 'users', user.uid, 'logistics', String(id)), updates);
+        await updateDoc(sharedDocRef('logistics', id), updates);
       } catch (e) { console.error('Error updating logistic:', e); }
     }
   }
 
   async function addLogisticItem(item) {
-    const samples = logistics.filter(l => l.isSample);
+    const samples = myTodos.filter(l => l.isSample);
     if (samples.length) {
-      setLogistics(prev => prev.filter(l => !l.isSample));
+      setLogistics(prev => prev.filter(l => !samples.includes(l)));
       removeSamples('logistics', samples);
     }
     if (user) {
       try {
         const { id: _id, ...data } = item;
-        const ref = await addDoc(collection(db, 'users', user.uid, 'logistics'), { ...data, ...spaceMark(orgInfo?.id) });
-        setLogistics(prev => [...prev, { ...item, id: ref.id }]);
+        const ref = await addDoc(sharedCol('logistics'), { ...data, ...author(orgInfo) });
+        setLogistics(prev => [...prev, { ...item, ...author(orgInfo), id: ref.id }]);
       } catch (e) { console.error('Error adding logistic:', e); }
     } else {
       setLogistics(prev => [...prev, item]);
@@ -6572,11 +6611,12 @@ function AccountApp() {
 
   // ── Resources ────────────────────────────────────────────────────────────────
   async function addResource(data) {
+    if (!guardWrite()) return;
     const tempId = `temp_${Date.now()}`;
-    setResources(prev => [...prev, { ...data, id: tempId }]);
+    setResources(prev => [...prev, { ...data, ...author(orgInfo), id: tempId }]);
     if (user) {
       try {
-        const ref = await addDoc(collection(db, 'users', user.uid, 'resources'), { ...data, ...spaceMark(orgInfo?.id) });
+        const ref = await addDoc(sharedCol('resources'), { ...data, ...author(orgInfo) });
         setResources(prev => prev.map(r => r.id === tempId ? { ...r, id: ref.id } : r));
       } catch (e) {
         console.error('Error adding resource:', e);
@@ -6585,16 +6625,18 @@ function AccountApp() {
     }
   }
   async function updateResource(id, data) {
+    if (!guardWrite()) return;
     setResources(prev => prev.map(r => r.id === id ? { ...r, ...data } : r));
     if (user) {
-      try { await updateDoc(doc(db, 'users', user.uid, 'resources', id), data); }
+      try { await updateDoc(sharedDocRef('resources', id), data); }
       catch (e) { console.error('Error updating resource:', e); }
     }
   }
   async function deleteResource(id) {
+    if (!guardWrite()) return;
     setResources(prev => prev.filter(r => r.id !== id));
     if (user) {
-      try { await deleteDoc(doc(db, 'users', user.uid, 'resources', id)); }
+      try { await deleteDoc(sharedDocRef('resources', id)); }
       catch (e) { console.error('Error deleting resource:', e); }
     }
   }
@@ -6671,7 +6713,7 @@ function AccountApp() {
 
   // ── Render ───────────────────────────────────────────────────────────────────
   const homePage = people => (
-    <HomeTab people={people} isBusiness={!!orgInfo} user={user} recipients={recipients} doctors={doctors} appointments={appointments} logistics={logistics} medications={medications} medLog={medLog} syncState={doseSync} onGoToMeds={() => setShowTodayMeds(true)} onSelect={r => { setSelRecipient(r); setTab("care"); }} onGoToList={() => setTab("todo")} onShowAddEvent={() => setShowAddEvent(true)} notificationRole={notificationRole} reminderMethods={reminderMethods} onOpenSettings={() => setShowProfile(true)} onUpdateAppt={updateAppointment} onDeleteAppt={deleteAppointment} />
+    <HomeTab people={people} isBusiness={!!orgInfo} user={user} recipients={recipients} doctors={doctors} appointments={appointments} logistics={myTodos} medications={medications} medLog={medLog} syncState={doseSync} onGoToMeds={() => setShowTodayMeds(true)} onSelect={r => { setSelRecipient(r); setTab("care"); }} onGoToList={() => setTab("todo")} onShowAddEvent={() => setShowAddEvent(true)} notificationRole={notificationRole} reminderMethods={reminderMethods} onOpenSettings={() => setShowProfile(true)} onUpdateAppt={updateAppointment} onDeleteAppt={deleteAppointment} />
   );
 
   function renderContent() {
@@ -6688,7 +6730,7 @@ function AccountApp() {
     if (showTodayMeds) return <TodayMedsView medications={medications} recipients={recipients} medLog={medLog} syncState={doseSync} userId={user.uid} shared={!!orgInfo} onToggle={toggleMedLog} onSetStatus={setDoseStatus} onUpdateDose={updateDoseLog} onBack={() => setShowTodayMeds(false)} />;
     if (tab === "home") return homePage();
     if (tab === "calendar")  return <CalendarTab isBusiness={!!orgInfo} appointments={appointments} recipients={recipients} doctors={doctors} onShowAddEvent={(date) => { setAddEventDefaultDate(date || null); setShowAddEvent(true); }} onUpdateAppt={updateAppointment} onDeleteAppt={deleteAppointment} />;
-    if (tab === "todo")      return <ListTab logistics={logistics} onUpdateLogistic={updateLogisticItem} onAddLogistic={addLogisticItem} recipients={recipients} user={user} />;
+    if (tab === "todo")      return <ListTab logistics={myTodos} teamLogistics={isOrgOwner ? logistics.filter(l => l.createdBy !== user.uid) : null} ownerCanSee={!!orgInfo && !isOrgOwner} onUpdateLogistic={updateLogisticItem} onAddLogistic={addLogisticItem} recipients={recipients} user={user} />;
     if (tab === "resources") return <ResourcesTab resources={resources} onAdd={addResource} onUpdate={updateResource} onDelete={deleteResource} recipients={recipients} user={user} orgId={orgInfo?.id} />;
     if (tab === "chat")      return <ChatTab messages={chatMessages} setMessages={setChatMessages} />;
   }
