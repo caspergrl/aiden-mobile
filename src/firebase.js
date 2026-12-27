@@ -17,14 +17,15 @@ const prodConfig = {
 // `vite` dev server only: a gitignored .env.development.local can point the app at
 // the dev project so nothing typed while testing touches production. Production
 // builds (`vite build`) always use prodConfig.
-const env = import.meta.env;
-const devOverride = env.DEV && env.VITE_FIREBASE_PROJECT_ID ? {
-  apiKey: env.VITE_FIREBASE_API_KEY,
-  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN,
-  projectId: env.VITE_FIREBASE_PROJECT_ID,
-  storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-  appId: env.VITE_FIREBASE_APP_ID,
+// Name each setting in full: using import.meta.env as a whole copies every value
+// in .env, private ones included, into the app.
+const devOverride = import.meta.env.DEV && import.meta.env.VITE_FIREBASE_PROJECT_ID ? {
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
+  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
+  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
+  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+  appId: import.meta.env.VITE_FIREBASE_APP_ID,
 } : null;
 const firebaseConfig = devOverride || prodConfig;
 
