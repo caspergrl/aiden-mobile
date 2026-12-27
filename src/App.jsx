@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import { C, serif, sans, FONTS_URL, GRAD, CARD_SHADOW, CARD_SHADOW_SM } from './theme';
 import { saveTokens, loadTokens, clearTokens } from './secureTokens';
+import { inSpace, spaceMark } from './space';
 import AuthScreen from './AuthScreen';
 import VerifyEmailScreen from './VerifyEmailScreen';
 import { ensureVerifiedToken } from './sendVerification';
@@ -414,10 +415,11 @@ function gcalRedirectUri() {
   return sessionStorage.getItem('gcal_redirect_uri') || window.location.origin;
 }
 
-async function startGoogleCalendarOAuth() {
+async function startGoogleCalendarOAuth(uid) {
   const verifier  = pkceGenerateVerifier();
   const challenge = await pkceChallenge(verifier);
   sessionStorage.setItem('gcal_verifier', verifier);
+  sessionStorage.setItem('gcal_uid', uid);
 
   const native      = await isNativePlatform();
   const redirectUri = native ? GCAL_NATIVE_SCHEME : window.location.origin;
@@ -444,9 +446,13 @@ async function startGoogleCalendarOAuth() {
   }
 }
 
-async function exchangeGCalCode(code) {
+async function exchangeGCalCode(code, uid) {
+  const startedBy = sessionStorage.getItem('gcal_uid');
+  sessionStorage.removeItem('gcal_uid');
   const verifier = sessionStorage.getItem('gcal_verifier') || '';
   sessionStorage.removeItem('gcal_verifier');
+  // Someone else signed in while the first person was connecting
+  if (startedBy !== uid) throw new Error('This connection was started by a different login');
   const body = new URLSearchParams({
     code,
     client_id:     gcalClientId(),
@@ -540,10 +546,11 @@ function epicRedirectUri() {
   return sessionStorage.getItem('epic_redirect_uri') || window.location.origin;
 }
 
-async function startEpicOAuth() {
+async function startEpicOAuth(uid) {
   const verifier  = pkceGenerateVerifier();
   const challenge = await pkceChallenge(verifier);
   sessionStorage.setItem('epic_verifier', verifier);
+  sessionStorage.setItem('epic_uid', uid);
   const native      = await isNativePlatform();
   const redirectUri = native ? GCAL_NATIVE_SCHEME : window.location.origin;
   sessionStorage.setItem('epic_redirect_uri', redirectUri);
@@ -565,9 +572,13 @@ async function startEpicOAuth() {
   }
 }
 
-async function exchangeEpicCode(code) {
+async function exchangeEpicCode(code, uid) {
+  const startedBy = sessionStorage.getItem('epic_uid');
+  sessionStorage.removeItem('epic_uid');
   const verifier    = sessionStorage.getItem('epic_verifier') || '';
   sessionStorage.removeItem('epic_verifier');
+  // Someone else signed in while the first person was connecting
+  if (startedBy !== uid) throw new Error('This connection was started by a different login');
   const redirectUri = epicRedirectUri();
   sessionStorage.removeItem('epic_redirect_uri');
   const resp = await fetch(EPIC_TOKEN_URL, {
@@ -674,13 +685,13 @@ function AccountPage({ user, orgInfo, orgRole, notifPrefs, onSaveNotifPrefs, onC
       return;
     }
     setConnError('');
-    await startGoogleCalendarOAuth();
+    await startGoogleCalendarOAuth(user.uid);
   }
 
   async function handleDisconnectGoogleCalendar(key, email) {
     setConnLoading(true);
     try {
-      await clearTokens(key);
+      await clearTokens(user.uid, key);
       // Remove this account's entry from the googleCalendars map in Firestore
       const updated = { ...(connStatus.googleCalendars || {}) };
       delete updated[key];
@@ -698,7 +709,7 @@ function AccountPage({ user, orgInfo, orgRole, notifPrefs, onSaveNotifPrefs, onC
   async function handleSyncGoogleCalendar(key, email) {
     setGcalSyncing(p => ({ ...p, [key]: true })); setConnError('');
     try {
-      const stored = await loadTokens(key);
+      const stored = await loadTokens(user.uid, key);
       if (!stored?.accessToken) throw new Error('Not connected — please reconnect Google Calendar.');
       let { accessToken, refreshToken, expiresAt } = stored;
       if (Date.now() > (expiresAt || 0) - 60_000) {
@@ -706,7 +717,7 @@ function AccountPage({ user, orgInfo, orgRole, notifPrefs, onSaveNotifPrefs, onC
         if (!refreshed.access_token) throw new Error('Session expired — please reconnect Google Calendar.');
         accessToken = refreshed.access_token;
         expiresAt   = Date.now() + (refreshed.expires_in || 3600) * 1000;
-        await saveTokens(key, { accessToken, refreshToken, expiresAt });
+        await saveTokens(user.uid, key, { accessToken, refreshToken, expiresAt });
       }
       const events = await fetchGCalEvents(accessToken, email);
       // Only metadata (no tokens) goes to Firestore
@@ -776,12 +787,12 @@ function AccountPage({ user, orgInfo, orgRole, notifPrefs, onSaveNotifPrefs, onC
       return;
     }
     setConnError('');
-    await startEpicOAuth();
+    await startEpicOAuth(user.uid);
   }
 
   async function handleDisconnectEpic(key) {
     try {
-      clearTokens(key);
+      clearTokens(user.uid, key);
       const snap  = await getDocs(query(collection(db, 'users', user.uid, 'appointments'), where('epicKey', '==', key)));
       const batch = writeBatch(db);
       snap.forEach(d => batch.delete(d.ref));
@@ -800,14 +811,14 @@ function AccountPage({ user, orgInfo, orgRole, notifPrefs, onSaveNotifPrefs, onC
   async function handleSyncEpic(key, patientId) {
     setEpicSyncing(p => ({ ...p, [key]: true })); setConnError('');
     try {
-      let stored = await loadTokens(key);
+      let stored = await loadTokens(user.uid, key);
       if (!stored?.accessToken) throw new Error('Not connected — please reconnect Epic.');
       let { accessToken, refreshToken } = stored;
       if (stored.expiresAt && stored.expiresAt < Date.now() + 60000) {
         const refreshed = await refreshEpicToken(refreshToken);
         if (!refreshed.access_token) throw new Error('Session expired — please reconnect Epic.');
         accessToken = refreshed.access_token;
-        await saveTokens(key, { ...stored, accessToken, expiresAt: Date.now() + (refreshed.expires_in || 3600) * 1000 });
+        await saveTokens(user.uid, key, { ...stored, accessToken, expiresAt: Date.now() + (refreshed.expires_in || 3600) * 1000 });
       }
       const resources = await fetchEpicAppointments(accessToken, patientId || '');
       const apts      = resources.map(r => ({ ...epicAppointmentToAiden(r), epicKey: key }));
@@ -2620,7 +2631,7 @@ function CareTeamSheet({ recipient, recipients = [], initial, onClose, onSave })
   );
 }
 
-function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doctors, onAddDoctor, onUpdateDoctor, onDeleteDoctor, appointments, medSchedules = [], onSaveMedSchedule, onDeleteMedSchedule, onLogMedication, careChanges = [], onAddCareChange, onDeleteCareChange, medications = [], onAddMed, onUpdateMed, onDeleteMed, resources = [], onAddResource, onUpdateResource, onDeleteResource }) {
+function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doctors, onAddDoctor, onUpdateDoctor, onDeleteDoctor, appointments, medSchedules = [], onSaveMedSchedule, onDeleteMedSchedule, onLogMedication, careChanges = [], onAddCareChange, onDeleteCareChange, medications = [], onAddMed, onUpdateMed, onDeleteMed, resources = [], onAddResource, onUpdateResource, onDeleteResource, orgId }) {
   const [tab, setTab] = useState("overview");
   const [data, setData] = useState({ ...r });
   const [editSection, setEditSection] = useState(null);
@@ -2700,7 +2711,7 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doct
     try {
       const path = `users/${uid}/documents/${Date.now()}_${file.name}`;
       const fRef = storageRef(storage, path);
-      await uploadBytes(fRef, file, { customMetadata: { originalName: file.name, recipientId: String(r.id), docType: pendingDocType } });
+      await uploadBytes(fRef, file, { customMetadata: { originalName: file.name, recipientId: String(r.id), docType: pendingDocType, ...spaceMark(orgId) } });
       setPendingDocType('');
       await loadRdocs();
     } catch { setRdocError('Upload failed — please try again.'); }
@@ -4597,7 +4608,7 @@ function ListTab({ logistics, onUpdateLogistic, onAddLogistic, recipients = [], 
 }
 
 // ─── DOCUMENTS (shown on the Resources tab) ───────────────────────────────────
-function MobileDocumentsPanel({ recipients = [], user }) {
+function MobileDocumentsPanel({ recipients = [], user, orgId }) {
   // ── Documents state ─────────────────────────────────────────────────────────
   const [docs, setDocs] = useState([]);
   const [docsLoading, setDocsLoading] = useState(false);
@@ -4629,12 +4640,13 @@ function MobileDocumentsPanel({ recipients = [], user }) {
             uploadedAt:  meta.timeCreated,
             contentType: meta.contentType,
             recipientId: meta.customMetadata?.recipientId ? meta.customMetadata.recipientId : null,
+            orgId:       meta.customMetadata?.orgId || null,
             url,
           };
         })
       );
       items.sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt));
-      setDocs(items);
+      setDocs(items.filter(inSpace(orgId)));
     } catch {
       setDocError("Could not load documents. Check Firebase Storage rules.");
     }
@@ -4650,7 +4662,7 @@ function MobileDocumentsPanel({ recipients = [], user }) {
     try {
       const path = `users/${user.uid}/documents/${Date.now()}_${file.name}`;
       const fRef = storageRef(storage, path);
-      const customMeta = { originalName: file.name };
+      const customMeta = { originalName: file.name, ...spaceMark(orgId) };
       if (uploadRecipId) customMeta.recipientId = String(uploadRecipId);
       await uploadBytes(fRef, file, { customMetadata: customMeta });
       await loadDocs();
@@ -5074,7 +5086,7 @@ function MobileFaqItem({ q, a }) {
   );
 }
 
-function ResourcesTab({ resources, onAdd, onUpdate, onDelete, recipients, user }) {
+function ResourcesTab({ resources, onAdd, onUpdate, onDelete, recipients, user, orgId }) {
   const [showAdd, setShowAdd]       = useState(false);
   const [resTab, setResTab]         = useState('links'); // 'links' | 'documents'
   const [editItem, setEditItem]     = useState(null);
@@ -5694,10 +5706,25 @@ const NAV = [
   { id: "chat",      Icon: MessageCircle, label: "Ask Aiden" },
 ];
 
+// Why the last person was signed out, kept through the restart below
+let disabledNote = false;
+
+// Leaving an account restarts the whole app, so nothing from one login (open
+// pages, records, a save still on its way) can show up in the next.
 export default function AidenApp() {
+  const [session, setSession] = useState(0);
+  const lastUid = useRef(null);
+  useEffect(() => onAuthStateChanged(auth, u => {
+    if (lastUid.current && lastUid.current !== u?.uid) setSession(n => n + 1);
+    lastUid.current = u?.uid || null;
+  }), []);
+  return <AccountApp key={session} />;
+}
+
+function AccountApp() {
   const [user, setUser]         = useState(null);
   const [unverifiedUser, setUnverifiedUser] = useState(null); // signed in, email not verified yet
-  const [accountDisabled, setAccountDisabled] = useState(false); // tells the sign-in screen why they were signed out
+  const [accountDisabled, setAccountDisabled] = useState(disabledNote); // tells the sign-in screen why they were signed out
   const [authLoading, setAuthLoading] = useState(true);
   const [orgInfo, setOrgInfo]   = useState(null);  // { id, name, type }
   const [orgRole, setOrgRole]   = useState(null);
@@ -5785,11 +5812,11 @@ export default function AidenApp() {
     if (!pendingGCalCode || !user) return;
     (async () => {
       try {
-        const tokens = await exchangeGCalCode(pendingGCalCode);
+        const tokens = await exchangeGCalCode(pendingGCalCode, user.uid);
         if (tokens.access_token) {
           const email = await fetchGCalUserEmail(tokens.access_token);
           const key   = email ? gcalTokenKey(email) : 'gcal_unknown';
-          await saveTokens(key, {
+          await saveTokens(user.uid, key, {
             accessToken:  tokens.access_token,
             refreshToken: tokens.refresh_token || null,
             expiresAt:    Date.now() + (tokens.expires_in || 3600) * 1000,
@@ -5806,7 +5833,9 @@ export default function AidenApp() {
     })();
   }, [pendingGCalCode, user]);
 
+  // Someone's own calendar and health record never appear among a business's events
   function handleGCalConnected(events, email) {
+    if (orgInfo) { if (events.length) notify('Your own calendar only shows in a personal account, not in your business one.'); return; }
     setAppointments(prev => {
       const withoutThisAccount = email
         ? prev.filter(a => a.gcalEmail !== email)
@@ -5857,11 +5886,11 @@ export default function AidenApp() {
     if (!pendingEpicCode || !user) return;
     (async () => {
       try {
-        const tokens = await exchangeEpicCode(pendingEpicCode);
+        const tokens = await exchangeEpicCode(pendingEpicCode, user.uid);
         if (tokens.access_token) {
           const patientId = tokens.patient || '';
           const key       = epicAccountKey(patientId);
-          await saveTokens(key, {
+          await saveTokens(user.uid, key, {
             accessToken:  tokens.access_token,
             refreshToken: tokens.refresh_token || null,
             expiresAt:    Date.now() + (tokens.expires_in || 3600) * 1000,
@@ -5880,6 +5909,7 @@ export default function AidenApp() {
   }, [pendingEpicCode, user]);
 
   function handleEpicSynced(apts) {
+    if (orgInfo) { notify('Epic appointments only show in a personal account, not in your business one.'); return; }
     const key = apts[0]?.epicKey;
     setAppointments(prev => [
       ...prev.filter(a => a.source !== 'epic_fhir' || (key && a.epicKey !== key)),
@@ -5918,12 +5948,12 @@ export default function AidenApp() {
   const signedInUser = user || unverifiedUser;
   useEffect(() => {
     if (!signedInUser) return;
-    setAccountDisabled(false);
+    setAccountDisabled(false); disabledNote = false;
     return onSnapshot(doc(db, 'users', signedInUser.uid), { includeMetadataChanges: true }, snap => {
       // Only trust the server's answer: a remembered copy could still say
       // "disabled" after the account has been turned back on.
       if (snap.metadata.fromCache || snap.data()?.status !== 'disabled') return;
-      setAccountDisabled(true);
+      setAccountDisabled(true); disabledNote = true;
       signOut(auth);
     }, e => console.warn('Account status check stopped:', e?.code));
   }, [signedInUser]);
@@ -5942,19 +5972,25 @@ export default function AidenApp() {
 
     if (profile?.orgId) {
       try {
-        const memSnap = await getDoc(doc(db, 'organizations', profile.orgId, 'members', u.uid));
-        if (memSnap.exists()) {
+        const memSnap = await getDoc(doc(db, 'organizations', profile.orgId, 'members', u.uid)).catch(e => {
+          // The rules only let members look, so a removed member is refused
+          if (e?.code === 'permission-denied') return null;
+          throw e;
+        });
+        if (memSnap?.exists()) {
           const orgSnap = await getDoc(doc(db, 'organizations', profile.orgId));
           if (orgSnap.exists()) {
             return { org: { id: orgSnap.id, ...orgSnap.data() }, role: memSnap.data().role || null };
           }
         }
         // Removed from the org (or the org no longer exists) — clean up
-        await updateDoc(doc(db, 'users', u.uid), { orgId: null, orgRole: null }).catch(() => {});
+        // Not caught here: if this is refused too, the refusal wasn't about membership
+        await updateDoc(doc(db, 'users', u.uid), { orgId: null, orgRole: null });
       } catch { return { failed: true }; }
     }
 
     // Pending invite for this email → join automatically (same as web)
+    let joined = false;
     try {
       const q = query(collection(db, 'orgInvites'), where('email', '==', (u.email || '').toLowerCase()), where('status', '==', 'pending')); // invites are stored lowercase
       const invSnap = await getDocs(q);
@@ -5970,10 +6006,15 @@ export default function AidenApp() {
         batch.set(doc(db, 'users', u.uid), { orgId: inv.orgId, orgRole: inv.role }, { merge: true });
         batch.update(invDoc.ref, { status: 'accepted', acceptedAt: serverTimestamp() });
         await batch.commit();
+        joined = true;
         const orgSnap = await getDoc(doc(db, 'organizations', inv.orgId));
-        return { org: orgSnap.exists() ? { id: orgSnap.id, ...orgSnap.data() } : null, role: inv.role };
+        return { org: { id: inv.orgId, ...orgSnap.data() }, role: inv.role };
       }
-    } catch { /* no usable invite (e.g. email not verified yet) — carry on as a personal account */ }
+    } catch {
+      // They're in the organization now, so don't open a personal account instead
+      if (joined) return { failed: true };
+      /* no usable invite (e.g. email not verified yet) — carry on as a personal account */
+    }
     return { org: null, role: null };
   }
 
@@ -6098,7 +6139,7 @@ export default function AidenApp() {
     }
     if (needTodo) {
       const ref = doc(collection(db, 'users', uid, 'logistics'));
-      batch.set(ref, { ...SAMPLE_TODO, recipientId: sampleRecipId });
+      batch.set(ref, { ...SAMPLE_TODO, recipientId: sampleRecipId, ...spaceMark(org?.id) });
     }
     await batch.commit();
   }
@@ -6122,7 +6163,10 @@ export default function AidenApp() {
     });
   }
 
+  const loadRun = useRef(0);
   async function loadUserData(uid, org, { quiet = false } = {}) {
+    const run = ++loadRun.current;
+    const mine = inSpace(org?.id); // person-level records from the other side stay out
     if (!quiet) setDataLoading(true);
     try {
       const [checkRecSnap, checkLogSnap, firstUserSnap] = await Promise.all([
@@ -6137,7 +6181,7 @@ export default function AidenApp() {
       // load so this decision is made only once.
       if (!firstUserData.seeded) {
         const needRecipient = checkRecSnap.empty;
-        const needTodo      = checkLogSnap.empty;
+        const needTodo      = !checkLogSnap.docs.some(d => mine(d.data()));
         if (firstUserData.orgId && (needRecipient || needTodo)) {
           await seedBusinessSamples(uid, org, { needRecipient, needTodo });
         } else {
@@ -6188,12 +6232,13 @@ export default function AidenApp() {
         getDocs(orgCol(org, 'medications')),
       ]);
 
+      if (run !== loadRun.current) return; // a newer load has taken over
       setRecipients(recSnap.docs.map(d => ({ ...d.data(), id: d.id })));
       setAppointments(apptSnap.docs.map(d => ({ ...d.data(), id: d.id })));
-      setLogistics(logSnap.docs.map(d => ({ ...d.data(), id: d.id })));
+      setLogistics(logSnap.docs.map(d => ({ ...d.data(), id: d.id })).filter(mine));
       setDoctors(docSnap.docs.map(d => ({ ...d.data(), id: d.id })));
       setMedSchedules(medSchedSnap.docs.map(d => ({ ...d.data(), id: d.id })));
-      setResources(resSnap.docs.map(d => ({ ...d.data(), id: d.id })));
+      setResources(resSnap.docs.map(d => ({ ...d.data(), id: d.id })).filter(mine));
       setCareChanges(chgSnap.docs.map(d => ({ ...d.data(), id: d.id })));
       setMedications(medsSnap.docs.map(d => ({ ...d.data(), id: d.id })));
     } catch (e) {
@@ -6348,7 +6393,7 @@ export default function AidenApp() {
     if (user) {
       try {
         const { id: _id, ...data } = item;
-        const ref = await addDoc(collection(db, 'users', user.uid, 'logistics'), data);
+        const ref = await addDoc(collection(db, 'users', user.uid, 'logistics'), { ...data, ...spaceMark(orgInfo?.id) });
         setLogistics(prev => [...prev, { ...item, id: ref.id }]);
       } catch (e) { console.error('Error adding logistic:', e); }
     } else {
@@ -6531,7 +6576,7 @@ export default function AidenApp() {
     setResources(prev => [...prev, { ...data, id: tempId }]);
     if (user) {
       try {
-        const ref = await addDoc(collection(db, 'users', user.uid, 'resources'), data);
+        const ref = await addDoc(collection(db, 'users', user.uid, 'resources'), { ...data, ...spaceMark(orgInfo?.id) });
         setResources(prev => prev.map(r => r.id === tempId ? { ...r, id: ref.id } : r));
       } catch (e) {
         console.error('Error adding resource:', e);
@@ -6634,7 +6679,7 @@ export default function AidenApp() {
 
     // Care tab — recipients list, profiles, and resources (insurance etc.)
     if (tab === "care" || showRecipients) {
-      if (selRecipient) return <RecipientProfile r={selRecipient} recipients={recipients} onBack={() => { setSelRecipient(null); }} onUpdate={updateRecipient} onDelete={deleteRecipient} doctors={doctors} onAddDoctor={addDoctor} onUpdateDoctor={updateDoctor} onDeleteDoctor={deleteDoctor} appointments={appointments} medSchedules={medSchedules} onSaveMedSchedule={saveMedSchedule} onDeleteMedSchedule={deleteMedSchedule} onLogMedication={logMedication} careChanges={careChanges} onAddCareChange={addCareChange} onDeleteCareChange={deleteCareChange} medications={medications} onAddMed={addMedication} onUpdateMed={updateMedication} onDeleteMed={deleteMedication} resources={resources} onAddResource={addResource} onUpdateResource={updateResource} onDeleteResource={deleteResource} />;
+      if (selRecipient) return <RecipientProfile orgId={orgInfo?.id} r={selRecipient} recipients={recipients} onBack={() => { setSelRecipient(null); }} onUpdate={updateRecipient} onDelete={deleteRecipient} doctors={doctors} onAddDoctor={addDoctor} onUpdateDoctor={updateDoctor} onDeleteDoctor={deleteDoctor} appointments={appointments} medSchedules={medSchedules} onSaveMedSchedule={saveMedSchedule} onDeleteMedSchedule={deleteMedSchedule} onLogMedication={logMedication} careChanges={careChanges} onAddCareChange={addCareChange} onDeleteCareChange={deleteCareChange} medications={medications} onAddMed={addMedication} onUpdateMed={updateMedication} onDeleteMed={deleteMedication} resources={resources} onAddResource={addResource} onUpdateResource={updateResource} onDeleteResource={deleteResource} />;
       const list = <CareTab embedded={!orgInfo} recipients={recipients} onSelect={r => setSelRecipient(r)} onAdd={addRecipient} onDelete={deleteRecipient} />;
       if (orgInfo) return list;
       if (!showTodayMeds) return homePage(list);
@@ -6644,7 +6689,7 @@ export default function AidenApp() {
     if (tab === "home") return homePage();
     if (tab === "calendar")  return <CalendarTab isBusiness={!!orgInfo} appointments={appointments} recipients={recipients} doctors={doctors} onShowAddEvent={(date) => { setAddEventDefaultDate(date || null); setShowAddEvent(true); }} onUpdateAppt={updateAppointment} onDeleteAppt={deleteAppointment} />;
     if (tab === "todo")      return <ListTab logistics={logistics} onUpdateLogistic={updateLogisticItem} onAddLogistic={addLogisticItem} recipients={recipients} user={user} />;
-    if (tab === "resources") return <ResourcesTab resources={resources} onAdd={addResource} onUpdate={updateResource} onDelete={deleteResource} recipients={recipients} user={user} />;
+    if (tab === "resources") return <ResourcesTab resources={resources} onAdd={addResource} onUpdate={updateResource} onDelete={deleteResource} recipients={recipients} user={user} orgId={orgInfo?.id} />;
     if (tab === "chat")      return <ChatTab messages={chatMessages} setMessages={setChatMessages} />;
   }
 
