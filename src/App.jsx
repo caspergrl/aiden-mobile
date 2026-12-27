@@ -8,6 +8,7 @@ import { SAMPLE_RECIPIENT, SAMPLE_TODO, SAMPLE_BADGE_STYLE } from './sampleData'
 import { fetchEpicPatientProfile, epicInitials } from './epicProfile';
 import EmptyState from './EmptyState';
 import { getFunctions, httpsCallable } from 'firebase/functions';
+import HelpCard from './HelpCard';
 import { CARE_TEAM_ROLES, isSharedWithAll, memberRecipientIds, memberAppliesTo, sharingFields, withoutRecipient, sharingLabel } from './careTeam';
 import { Confetti, TodoDone } from './Celebration';
 import DoseConfirmed from './DoseConfirmed';
@@ -2100,6 +2101,7 @@ function HomeTab({ people = null, isBusiness, user, recipients, doctors, appoint
       )}
 
       {people}
+      {people && recipients.length > 0 && <HelpCard uid={user.uid} userName={user.displayName || ''} recipients={recipients} appointments={appointments} />}
 
       {/* Upcoming appointments */}
       {!noOneYet && <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "8px 0" }}>
