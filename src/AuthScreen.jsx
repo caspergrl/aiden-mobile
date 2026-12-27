@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, sendEmailVerification } from 'firebase/auth';
 import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from './firebase';
+import PasswordInput from './PasswordInput';
 import { C, serif, sans } from './theme';
 import { sendBrandedVerification } from './sendVerification';
 import { useFieldErrors, FieldError, ERROR_RED, requiredError, emailError, firstError } from './validation';
@@ -274,8 +275,8 @@ export default function AuthScreen({ accountDisabled = false }) {
 
             <div style={{ marginBottom: 4 }}>
               <p style={{ fontSize: 12, fontWeight: 700, color: '#71656B', fontFamily: sans, letterSpacing: 0.8, textTransform: 'uppercase', marginBottom: 8 }}>Password</p>
-              <input
-                type="password"
+              <PasswordInput
+                key={mode}
                 value={password}
                 onChange={e => { setPassword(e.target.value); setServerErr({ field: null, msg: '' }); }}
                 placeholder="••••••••"
