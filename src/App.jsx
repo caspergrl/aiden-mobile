@@ -20,6 +20,7 @@ import PlacesInput from './PlacesInput';
 import { careTeamPlaces } from './places';
 import { US_STATES, parseAddress, addressParts, addressRecord } from './address';
 import { useFieldErrors, FieldError, errBorder, ERROR_RED, requiredError, phoneError, emailError, zipError, urlError, firstError } from './validation';
+import { SEX_OPTIONS, sexLabel, sexError, dobError } from './personBasics';
 import { auth, db, storage } from './firebase';
 import { onAuthStateChanged, signOut, updateProfile, sendPasswordResetEmail } from 'firebase/auth';
 import { collection, doc, getDocs, getDoc, addDoc, updateDoc, deleteDoc, setDoc, writeBatch, query, where, serverTimestamp, deleteField, onSnapshot } from 'firebase/firestore';
@@ -2175,13 +2176,14 @@ function HomeTab({ people = null, isBusiness, user, recipients, doctors, appoint
 
 function RecipientsPage({ recipients, onSelect, onBack, onAdd, onDelete }) {
   const [showAdd, setShowAdd] = useState(false);
-  const BLANK_RECIP = { name: "", nickname: "", birthdate: "", relationship: "", email: "", phone: "", street: "", city: "", state: "", zip: "", facilityType: null, conditions: [], medications: [], insurancePlans: [], notes: "", importantNumbers: [], photo: null, mobility: [] };
+  const BLANK_RECIP = { name: "", nickname: "", birthdate: "", sex: "", relationship: "", email: "", phone: "", street: "", city: "", state: "", zip: "", facilityType: null, conditions: [], medications: [], insurancePlans: [], notes: "", importantNumbers: [], photo: null, mobility: [] };
   const [form, setForm] = useState(BLANK_RECIP);
   const [saving, setSaving] = useState(false);
 
   const { errors: addErrors, check: checkAdd, reset: resetAddErrors } = useFieldErrors(sub => ({
     name:      requiredError(form.name, 'Full name', sub),
-    birthdate: requiredError(form.birthdate, 'Date of birth', sub),
+    birthdate: dobError(form.birthdate, sub),
+    sex:       sexError(form.sex, sub),
     email:     emailError(form.email, sub),
     phone:     phoneError(form.phone, sub),
     street:    requiredError(form.street, 'Street address', sub),
@@ -2261,6 +2263,7 @@ function RecipientsPage({ recipients, onSelect, onBack, onAdd, onDelete }) {
                 <p style={{ fontSize: 12, color: C.muted, fontFamily: sans, marginBottom: 4 }}>Date of birth *</p>
                 <input type="date" value={form.birthdate} onChange={e => setForm(f => ({ ...f, birthdate: e.target.value }))} max={todayStr()} style={{ width: "100%", background: "#f7f5f2", border: `1px solid ${C.border}`, borderRadius: 10, padding: "8px 12px", fontSize: 14, fontFamily: sans, color: C.text, outline: "none", boxSizing: "border-box", ...errBorder(addErrors.birthdate) }} /><FieldError msg={addErrors.birthdate} />
               </div>
+              <SexField value={form.sex} onChange={v => setForm(f => ({ ...f, sex: v }))} error={addErrors.sex} />
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                 <EditInput value={form.nickname} onChange={v => setForm(f => ({ ...f, nickname: v }))} placeholder="Nickname" />
                 <EditInput value={form.relationship} onChange={v => setForm(f => ({ ...f, relationship: v }))} placeholder="Relationship" />
@@ -2314,6 +2317,20 @@ function RecipientsPage({ recipients, onSelect, onBack, onAdd, onDelete }) {
 }
 
 // ─── RECIPIENT PROFILE ─────────────────────────────────────────────────────────
+
+// Required on every profile. Prefer not to say counts as an answer.
+function SexField({ value, onChange, error }) {
+  return (
+    <div>
+      <p style={{ fontSize: 12, color: C.muted, fontFamily: sans, marginBottom: 4 }}>Sex *</p>
+      <select aria-label="Sex" aria-required="true" value={value} onChange={e => onChange(e.target.value)} style={{ width: "100%", background: "#f7f5f2", border: `1px solid ${C.border}`, borderRadius: 10, padding: "8px 12px", fontSize: 14, fontFamily: sans, color: value ? C.text : C.muted, outline: "none", boxSizing: "border-box", ...errBorder(error) }}>
+        <option value="">Select</option>
+        {SEX_OPTIONS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      </select>
+      <FieldError msg={error} />
+    </div>
+  );
+}
 
 // Contact and address fields, shared by both add forms and the profile editor
 function RecipientInfoFields({ values, onChange, errors = {} }) {
@@ -2794,6 +2811,8 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doct
   const [editTried, setEditTried] = useState(false);
   const headerErrors = sub => ({
     name:  requiredError(buf.name ?? data.name, 'Full name', sub),
+    birthdate: dobError(buf.birthdate ?? data.birthdate ?? '', sub),
+    sex:   sexError(buf.sex ?? data.sex, sub),
     email: emailError(buf.email ?? data.email, sub),
     phone: phoneError(buf.phone ?? data.phone, sub),
     zip:   zipError(buf.zip, sub),
@@ -2925,9 +2944,11 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doct
             <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: 6 }}>
               <EditInput value={buf.name ?? data.name} onChange={v => setBuf(b => ({ ...b, name: v }))} placeholder="Full name" error={headerErrors(editTried).name} />
               <div>
-                <p style={{ fontSize: 12, color: C.muted, fontFamily: sans, marginBottom: 3 }}>Date of birth</p>
-                <input type="date" value={buf.birthdate ?? data.birthdate ?? ''} onChange={e => setBuf(b => ({ ...b, birthdate: e.target.value }))} max={todayStr()} style={{ width: "100%", background: "#f7f5f2", border: `1px solid ${C.border}`, borderRadius: 10, padding: "8px 12px", fontSize: 14, fontFamily: sans, color: C.text, outline: "none", boxSizing: "border-box" }} />
+                <p style={{ fontSize: 12, color: C.muted, fontFamily: sans, marginBottom: 3 }}>Date of birth *</p>
+                <input type="date" value={buf.birthdate ?? data.birthdate ?? ''} onChange={e => setBuf(b => ({ ...b, birthdate: e.target.value }))} max={todayStr()} style={{ width: "100%", background: "#f7f5f2", border: `1px solid ${C.border}`, borderRadius: 10, padding: "8px 12px", fontSize: 14, fontFamily: sans, color: C.text, outline: "none", boxSizing: "border-box", ...errBorder(headerErrors(editTried).birthdate) }} />
+                <FieldError msg={headerErrors(editTried).birthdate} />
               </div>
+              <SexField value={buf.sex ?? data.sex ?? ''} onChange={v => setBuf(b => ({ ...b, sex: v }))} error={headerErrors(editTried).sex} />
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
                 <EditInput value={buf.nickname ?? data.nickname} onChange={v => setBuf(b => ({ ...b, nickname: v }))} placeholder="Nickname" />
                 <EditInput value={buf.relationship ?? data.relationship} onChange={v => setBuf(b => ({ ...b, relationship: v }))} placeholder="Relationship" />
@@ -2955,7 +2976,7 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doct
               <p style={{ fontSize: 14, color: col, fontWeight: 700, fontFamily: sans, marginBottom: 4 }}>{data.relationship}</p>
               <h2 style={{ fontSize: 26, fontWeight: 400, fontFamily: serif, color: C.text, marginBottom: 4 }}>{data.name}</h2>
               {data.isSample && <span style={{ ...SAMPLE_BADGE_STYLE, fontFamily: sans, display: "inline-block", marginBottom: 4 }}>Sample data</span>}
-              <p style={{ fontSize: 13, color: C.muted, fontFamily: sans, marginBottom: 3 }}>{(() => { const a = calcAge(data.birthdate) ?? data.age; return a ? `Age ${a}` : ''; })()}{(calcAge(data.birthdate) ?? data.age) && data.email ? ' · ' : ''}{data.email}</p>
+              <p style={{ fontSize: 13, color: C.muted, fontFamily: sans, marginBottom: 3 }}>{[(calcAge(data.birthdate) ?? data.age) && `Age ${calcAge(data.birthdate) ?? data.age}`, sexLabel(data.sex), data.email].filter(Boolean).join(' · ')}</p>
               {data.address && (
                 <p style={{ fontSize: 12, color: C.muted, fontFamily: sans, marginBottom: 3, display: "flex", alignItems: "flex-start", gap: 4 }}>
                   <MapPin size={11} style={{ flexShrink: 0, marginTop: 1 }} color={col} />{data.address}
@@ -5593,13 +5614,14 @@ function SupportSection({ onBack }) {
 
 function CareTab({ embedded = false, recipients, onSelect, onAdd, onDelete }) {
   const [showAdd, setShowAdd] = useState(false);
-  const BLANK_CT = { name:"", nickname:"", birthdate:"", relationship:"", email:"", phone:"", street:"", city:"", state:"", zip:"", facilityType:null, conditions:[], medications:[], insurancePlans:[], notes:"", importantNumbers:[], photo:null, mobility:[] };
+  const BLANK_CT = { name:"", nickname:"", birthdate:"", sex:"", relationship:"", email:"", phone:"", street:"", city:"", state:"", zip:"", facilityType:null, conditions:[], medications:[], insurancePlans:[], notes:"", importantNumbers:[], photo:null, mobility:[] };
   const [form, setForm]       = useState(BLANK_CT);
   const [saving, setSaving]   = useState(false);
 
   const { errors: addErrors, check: checkAdd, reset: resetAddErrors } = useFieldErrors(sub => ({
     name:      requiredError(form.name, 'Full name', sub),
-    birthdate: requiredError(form.birthdate, 'Date of birth', sub),
+    birthdate: dobError(form.birthdate, sub),
+    sex:       sexError(form.sex, sub),
     email:     emailError(form.email, sub),
     phone:     phoneError(form.phone, sub),
     street:    requiredError(form.street, 'Street address', sub),
@@ -5684,6 +5706,7 @@ function CareTab({ embedded = false, recipients, onSelect, onAdd, onDelete }) {
                 <p style={{ fontSize:12, color:C.muted, fontFamily:sans, marginBottom:4 }}>Date of birth *</p>
                 <input type="date" value={form.birthdate} onChange={e => setForm(f=>({...f,birthdate:e.target.value}))} max={todayStr()} style={{ width:"100%", background:"#f7f5f2", border:`1px solid ${C.border}`, borderRadius:10, padding:"8px 12px", fontSize:14, fontFamily:sans, color:C.text, outline:"none", boxSizing:"border-box", ...errBorder(addErrors.birthdate) }}/><FieldError msg={addErrors.birthdate}/>
               </div>
+              <SexField value={form.sex} onChange={v => setForm(f => ({ ...f, sex: v }))} error={addErrors.sex} />
               <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:8 }}>
                 <EditInput value={form.nickname} onChange={v => setForm(f=>({...f,nickname:v}))} placeholder="Nickname"/>
                 <EditInput value={form.relationship} onChange={v => setForm(f=>({...f,relationship:v}))} placeholder="Relationship"/>
