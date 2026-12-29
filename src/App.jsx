@@ -4074,6 +4074,7 @@ function CalendarTab({ isBusiness, appointments, recipients, doctors, onShowAddE
   const [selected, setSelected] = useState(null);
   const [isWide, setIsWide] = useState(() => window.innerWidth >= 680);
   const [activeAppt, setActiveAppt] = useState(null);
+  const [showAllLater, setShowAllLater] = useState(false);
 
   useEffect(() => {
     const onResize = () => setIsWide(window.innerWidth >= 680);
@@ -4103,6 +4104,13 @@ function CalendarTab({ isBusiness, appointments, recipients, doctors, onShowAddE
     .filter(a => { const [y,m] = a.date.split('-').map(Number); return m-1===month && y===year; });
   const upcomingMonth = monthAppts.filter(a => apptMs(a) >= nowMs).sort((a,b) => apptMs(a)-apptMs(b));
   const pastMonth     = monthAppts.filter(a => apptMs(a) <  nowMs).sort((a,b) => apptMs(b)-apptMs(a));
+
+  // Events after the month on screen, so one added for next month is never hidden
+  const LATER_LIMIT = 5;
+  const monthEnd    = `${year}-${String(month+1).padStart(2,'0')}-31`;
+  const laterAppts  = appointments
+    .filter(a => a.date > monthEnd && apptMs(a) >= nowMs)
+    .sort((a,b) => apptMs(a)-apptMs(b));
 
   function fmtDayHeading(ds) {
     const d = new Date(ds + 'T12:00:00');
@@ -4191,6 +4199,19 @@ function CalendarTab({ isBusiness, appointments, recipients, doctors, onShowAddE
     );
   }
 
+  // ── Events after this month ────────────────────────────────────────────────
+  const laterSection = laterAppts.length > 0 && (
+    <div style={{ marginTop:16 }}>
+      <p style={{ fontSize:14, fontWeight:800, color:C.roseDark, fontFamily:sans, marginBottom:8 }}>Later</p>
+      {(showAllLater ? laterAppts : laterAppts.slice(0, LATER_LIMIT)).map(a => <ApptCard key={a.id} a={a} showDate={true} isPast={false}/>)}
+      {laterAppts.length > LATER_LIMIT && (
+        <button onClick={() => setShowAllLater(v => !v)} style={{ background:"none", border:"none", padding:"10px 0", color:C.roseDark, fontFamily:sans, fontSize:14, fontWeight:600, cursor:"pointer" }}>
+          {showAllLater ? 'Show fewer' : `Show all ${laterAppts.length} later events`}
+        </button>
+      )}
+    </div>
+  );
+
   // ── Day detail content ─────────────────────────────────────────────────────
   function DayDetail({ onClose }) {
     if (!selected) return null;
@@ -4277,6 +4298,7 @@ function CalendarTab({ isBusiness, appointments, recipients, doctors, onShowAddE
                 </>
               )
             }
+            {laterSection}
           </div>
         </div>
 
@@ -4349,6 +4371,7 @@ function CalendarTab({ isBusiness, appointments, recipients, doctors, onShowAddE
             </>
           )
         }
+        {laterSection}
       </div>
 
       {/* Full-screen day overlay (mobile) */}
