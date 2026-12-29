@@ -11,6 +11,10 @@ import { fetchEpicPatientProfile, epicInitials } from './epicProfile';
 import EmptyState from './EmptyState';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import HelpCard from './HelpCard';
+import InsuranceCards from './InsuranceCards';
+import SectionSelect from './SectionSelect';
+import { cardsForGuidance, plansWithoutCard, deleteCardPhotos, photoPaths } from './insuranceCard';
+import ChatTab, { newChat } from './ChatTab';
 import { CARE_TEAM_ROLES, isSharedWithAll, memberRecipientIds, memberAppliesTo, sharingFields, withoutRecipient, sharingLabel } from './careTeam';
 import { Confetti, TodoDone } from './Celebration';
 import DoseConfirmed from './DoseConfirmed';
@@ -31,7 +35,7 @@ import {
 import {
   Home, CalendarDays, ClipboardList, Shield, MessageCircle,
   Plus, ChevronRight, ChevronDown, ChevronLeft, Phone, Heart,
-  CheckSquare, Square, Send, Clock, FileText, Image as ImageIcon,
+  CheckSquare, Square, Clock, FileText, Image as ImageIcon,
   AlertCircle, Bell, Check, Info, ExternalLink, Eye, EyeOff, User,
   Scale, ArrowRightLeft, Users, RotateCcw, Download, Upload,
   Camera, Pencil, Trash2, X, BookMarked, Link2, Share2, Mail, MessageSquare, Search, Copy, MapPin,
@@ -122,21 +126,6 @@ function minsToTimePeriod(mins) {
 const FULL_MONTHS = ["January","February","March","April","May","June","July","August","September","October","November","December"];
 const DAYS_OF_WEEK = ["Su","Mo","Tu","We","Th","Fr","Sa"];
 
-const CHAT_RESPONSES = {
-  memory: "Memory changes with Mild Cognitive Impairment can be subtle at first. Watch for increasing forgetfulness that disrupts daily life, getting lost in familiar places, trouble with multi-step tasks, and personality or mood changes. If these worsen, talk to Dr. Torres about a full neuropsychological evaluation. Consistent routines and a simplified environment can also make a meaningful difference.",
-  hipaa: "A HIPAA Authorization form allows healthcare providers to share your loved one's medical information with you. Request one from any doctor's office, or download a standard form online. Once signed, keep a copy with each provider and one at home. This is on your logistics checklist — worth doing soon.",
-  directive: "An Advance Directive specifies what medical treatment someone wants if they can't communicate — covering life support, resuscitation, feeding tubes, and end-of-life care. It should be notarized, shared with all providers, and kept somewhere accessible. Trust & Will can help you complete this.",
-  burnout: "Caregiver burnout is real and serious. Signs include persistent exhaustion, resentment, neglecting your own health, and withdrawing from others. What helps: schedule regular breaks, accept help, join a support group (AARP and Caregiver Action Network are wonderful), set clear boundaries, and keep your own appointments. You cannot pour from an empty cup, Holly.",
-  default: "That's a thoughtful question. I'm here to help with medical coordination, legal documents, insurance, provider communication, and the emotional side of caregiving. Tell me more about what you're navigating and I'll do my best to help.",
-};
-
-const SUGGESTIONS = [
-  "What signs should I watch for with Mom's memory?",
-  "How do I get a HIPAA authorization form?",
-  "What is an Advanced Directive?",
-  "How do I manage caregiver burnout?",
-];
-
 // ─── HELPERS ───────────────────────────────────────────────────────────────────
 
 // serif and sans imported from @shared/theme
@@ -202,15 +191,6 @@ function hmpTo24(h,m,p) { let n=parseInt(h); if(p==='AM'&&n===12)n=0; if(p==='PM
 function fmtLongDate(ds) {
   return new Date(ds + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
 }
-function getResponse(text) {
-  const t = text.toLowerCase();
-  if (t.includes("memory") || t.includes("cognitive")) return CHAT_RESPONSES.memory;
-  if (t.includes("hipaa")) return CHAT_RESPONSES.hipaa;
-  if (t.includes("directive") || t.includes("living will")) return CHAT_RESPONSES.directive;
-  if (t.includes("burnout") || t.includes("overwhelm") || t.includes("stress") || t.includes("tired")) return CHAT_RESPONSES.burnout;
-  return CHAT_RESPONSES.default;
-}
-
 // ─── SHARED COMPONENTS ─────────────────────────────────────────────────────────
 
 function Avatar({ r, size = 44 }) {
@@ -2661,9 +2641,10 @@ function CareTeamSheet({ recipient, recipients = [], initial, onClose, onSave })
   );
 }
 
-function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doctors, onAddDoctor, onUpdateDoctor, onDeleteDoctor, appointments, medSchedules = [], onSaveMedSchedule, onDeleteMedSchedule, onLogMedication, careChanges = [], onAddCareChange, onDeleteCareChange, medications = [], onAddMed, onUpdateMed, onDeleteMed, resources = [], onAddResource, onUpdateResource, onDeleteResource, orgId }) {
+function RecipientProfile({ r, canEdit = true, onBack, onUpdate, onDelete, recipients = [], doctors, onAddDoctor, onUpdateDoctor, onDeleteDoctor, appointments, medSchedules = [], onSaveMedSchedule, onDeleteMedSchedule, onLogMedication, careChanges = [], onAddCareChange, onDeleteCareChange, medications = [], onAddMed, onUpdateMed, onDeleteMed, resources = [], onAddResource, onUpdateResource, onDeleteResource, orgId }) {
   const [tab, setTab] = useState("overview");
-  const [data, setData] = useState({ ...r });
+  // Older and imported records can lack these lists
+  const [data, setData] = useState({ conditions: [], importantNumbers: [], ...r });
   const [editSection, setEditSection] = useState(null);
   const [buf, setBuf] = useState({});
   const [scheduleSheet, setScheduleSheet] = useState(null); // { medName } | null
@@ -2801,6 +2782,13 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doct
     if (snap !== guidanceSnapshot) setGuidanceDirty(true);
   }
 
+  // Insurance cards need to know whether the save worked, so photos aren't lost or left behind
+  async function saveCards(fields) {
+    const ok = await onUpdate({ ...data, ...fields });
+    if (ok) { setData(d => ({ ...d, ...fields })); setGuidanceDirty(true); }
+    return ok;
+  }
+
   function startEdit(section, initial) {
     setEditTried(false);
     setEditSection(section);
@@ -2856,6 +2844,7 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doct
       data.conditions?.length   ? `Medical conditions: ${data.conditions.join(', ')}`                                                    : null,
       mobLabels.length          ? `Mobility: ${mobLabels.join(', ')}`                                                                    : null,
       data.insurancePlans?.length ? `Insurance: ${data.insurancePlans.map(p => INSURANCE_INFO[p]?.name ?? p).join(', ')}`               : null,
+      ...cardsForGuidance(data.insuranceCards),
       myDoctors.length          ? `Care team: ${myDoctors.map(d => `${d.name}${d.specialty ? ` (${d.specialty})` : ''}`).join(', ')}`   : null,
       recipMeds.length          ? `Medications: ${recipMeds.map(m => `${m.name}${m.dosage ? ` ${m.dosage}` : ''}${m.frequency ? `, ${m.frequency}` : ''}`).join('; ')}` : null,
       upcomingAppts.length      ? `Upcoming appointments: ${upcomingAppts.slice(0, 4).map(a => `${a.title} on ${a.date}`).join(', ')}`   : null,
@@ -2994,13 +2983,8 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doct
           )}
         </div>
 
-        <div style={{ display: "flex", borderTop: "1px solid rgba(0,0,0,0.06)" }}>
-          {[{id:"overview",label:"Overview"},{id:"team",label:"Team"},{id:"guidance",label:"Guidance"},{id:"changes",label:"Changes"},{id:"notes",label:"Notes"},{id:"docs",label:"Docs"}].map(t => (
-            <button key={t.id} onClick={() => { setTab(t.id); setEditSection(null); }} style={{ flex: 1, padding: "11px 2px", background: "none", border: "none", fontWeight: tab === t.id ? 700 : 400, fontSize: 12, color: tab === t.id ? C.text : C.muted, fontFamily: sans, cursor: "pointer", borderBottom: tab === t.id ? `2px solid ${col}` : "2px solid transparent" }}>
-              {t.label}
-            </button>
-          ))}
-        </div>
+        <SectionSelect value={tab} onChange={id => { setTab(id); setEditSection(null); }} style={{ marginTop: 16 }}
+          sections={[["overview", "Overview"], ["team", "Care Team"], ["guidance", "Guidance"], ["changes", "Changes"], ["notes", "Notes"], ["docs", "Documents"]]} />
       </div>
 
       <div style={{ padding: "18px 18px" }}>
@@ -3373,11 +3357,11 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doct
                   <Pencil size={12} /> Manage
                 </button>
               </div>
-              {(data.insurancePlans ?? []).length === 0
-                ? <EmptyState size="sm" icon={Shield} title="No insurance yet" body="Add plans to see what's covered and who to call." actionLabel="Add insurance" onAction={() => setShowInsuranceModal(true)} />
-                : (data.insurancePlans ?? []).map((key, idx) => {
+              {(data.insurancePlans ?? []).length === 0 && !data.insuranceCards?.length
+                ? <EmptyState size="sm" icon={Shield} title="No insurance yet" body="Add a photo of the card below, or choose a plan yourself." actionLabel="Choose a plan" onAction={() => setShowInsuranceModal(true)} />
+                : plansWithoutCard(data).map((key, idx, shown) => {
                     const info = INSURANCE_INFO[key];
-                    const isLast = idx === data.insurancePlans.length - 1;
+                    const isLast = idx === shown.length - 1;
                     return (
                       <div key={key} style={{ ...rowStyle(isLast), alignItems: "center" }}>
                         <span style={{ fontSize: 18, marginRight: 10 }}>{info ? info.emoji : "🛡️"}</span>
@@ -3388,6 +3372,7 @@ function RecipientProfile({ r, onBack, onUpdate, onDelete, recipients = [], doct
                       </div>
                     );
                   })}
+              <InsuranceCards uid={auth.currentUser?.uid} orgId={orgId || null} author={authorMark(auth.currentUser, { name: auth.currentUser?.displayName }, orgId)} recipient={data} canEdit={canEdit} onSave={saveCards} />
             </Card>
 
             {/* Appointments */}
@@ -5476,69 +5461,6 @@ function InsuranceTab({ recipients }) {
 
 // ─── CHAT TAB ──────────────────────────────────────────────────────────────────
 
-function ChatTab({ messages, setMessages }) {
-  const [input, setInput] = useState("");
-  const [waiting, setWaiting] = useState(false);
-  const [showSuggested, setShowSuggested] = useState(true);
-
-  function send(text) {
-    if (!text.trim() || waiting) return;
-    setMessages(p => [...p, { role: "user", text }]);
-    setInput("");
-    setWaiting(true);
-    setTimeout(() => { setMessages(p => [...p, { role: "assistant", text: getResponse(text) }]); setWaiting(false); }, 900);
-  }
-
-  return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      <div style={{ flex: 1, overflowY: "auto", padding: "16px 18px", display: "flex", flexDirection: "column", gap: 12 }}>
-        <h1 style={{ fontSize: 24, fontWeight: 600, color: C.text, fontFamily: serif, letterSpacing: -0.5, marginBottom: 4 }}>Ask Aiden</h1>
-        {messages.map((m, i) => (
-          <div key={i} style={{ display: "flex", justifyContent: m.role === "user" ? "flex-end" : "flex-start", gap: 8, alignItems: "flex-end" }}>
-            {m.role === "assistant" && (
-              <div style={{ width: 28, height: 28, background: "linear-gradient(135deg, #dde8f6, #f0dde6)", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0, fontSize: 14 }}>🤍</div>
-            )}
-            <div style={{ maxWidth: "80%", background: m.role === "user" ? `linear-gradient(135deg, ${C.rose}, ${C.roseDark})` : C.card, color: m.role === "user" ? "white" : C.text, borderRadius: m.role === "user" ? "18px 18px 4px 18px" : "18px 18px 18px 4px", padding: "11px 15px", fontSize: 14, lineHeight: 1.7, fontFamily: sans, boxShadow: CARD_SHADOW_SM }}>
-              {m.text}
-            </div>
-          </div>
-        ))}
-        {waiting && (
-          <div style={{ display: "flex", gap: 8, alignItems: "flex-end" }}>
-            <div style={{ width: 28, height: 28, background: "linear-gradient(135deg, #dde8f6, #f0dde6)", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 14 }}>🤍</div>
-            <div style={{ background: C.card, borderRadius: "18px 18px 18px 4px", padding: "13px 16px", display: "flex", gap: 5, boxShadow: CARD_SHADOW_SM }}>
-              {[0, 1, 2].map(j => <div key={j} style={{ width: 6, height: 6, borderRadius: "50%", background: C.mutedLight, animation: "pulse 1.2s infinite", animationDelay: `${j * 0.2}s` }} />)}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {messages.length <= 1 && !waiting && showSuggested && (
-        <div style={{ padding: "0 18px 10px", display: "flex", flexDirection: "column", gap: 7 }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <p style={{ fontSize: 14, fontWeight: 700, color: C.mutedLight, fontFamily: sans }}>Suggested</p>
-            <button onClick={() => setShowSuggested(false)} style={{ background: "none", border: "none", cursor: "pointer", padding: 2, display: "flex", alignItems: "center" }}>
-              <X size={14} color={C.mutedLight} />
-            </button>
-          </div>
-          {SUGGESTIONS.map((s, i) => (
-            <button key={i} onClick={() => send(s)} style={{ background: C.card, border: "none", borderRadius: 14, padding: "10px 14px", textAlign: "left", fontSize: 14, color: C.text, fontFamily: sans, cursor: "pointer", boxShadow: CARD_SHADOW_SM }}>
-              {s}
-            </button>
-          ))}
-        </div>
-      )}
-
-      <div style={{ padding: "10px 18px 16px", background: C.card, borderTop: `1px solid ${C.bg}`, display: "flex", gap: 10, alignItems: "center" }}>
-        <input value={input} onChange={e => setInput(e.target.value)} onKeyDown={e => e.key === "Enter" && send(input)} placeholder="Ask anything about caregiving..." style={{ flex: 1, background: C.bg, border: "none", borderRadius: 22, padding: "10px 16px", fontSize: 14, outline: "none", color: C.text, fontFamily: sans }} />
-        <button onClick={() => send(input)} style={{ width: 40, height: 40, background: input.trim() ? `linear-gradient(135deg, ${C.rose}, ${C.roseDark})` : C.bg, border: "none", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", cursor: input.trim() ? "pointer" : "default", flexShrink: 0, boxShadow: input.trim() ? `0 4px 14px ${C.rose}44` : "none" }}>
-          <Send size={15} color={input.trim() ? "white" : C.mutedLight} />
-        </button>
-      </div>
-    </div>
-  );
-}
-
 // ─── INFO SECTION PAGES ────────────────────────────────────────────────────────
 
 function LegalSection({ onBack }) {
@@ -5854,9 +5776,7 @@ function AccountApp() {
   });
   const [showSettings, setShowSettings] = useState(false);
   const [showProfile, setShowProfile]   = useState(false);
-  const [chatMessages, setChatMessages] = useState([
-    { role: "assistant", text: "Hi! I'm Aiden, your personal caregiving assistant. I'm here to help you navigate caring for your loved ones — from medical questions to legal documents, insurance, and emotional support. What can I help you with? 🤍" }
-  ]);
+  const [chat, setChat] = useState(newChat);
 
   // ── Google Calendar OAuth callback ───────────────────────────────────────────
   const [pendingGCalCode, setPendingGCalCode] = useState(null);
@@ -6106,6 +6026,9 @@ function AccountApp() {
     return { org: null, role: null };
   }
 
+  // One account's chat must never show in another
+  useEffect(() => { setChat(newChat()); }, [user?.uid, orgInfo?.id]);
+
   useEffect(() => {
     if (!user) {
       setOrgInfo(null); setOrgRole(null); setOrgError(false); setOrgResolved(false);
@@ -6335,7 +6258,7 @@ function AccountApp() {
 
   // ── Firestore-wired mutations ────────────────────────────────────────────────
   async function updateRecipient(updated) {
-    if (!guardWrite()) return;
+    if (!guardWrite()) return false;
     const { id, ...data } = updated;
     const wasSample = !!recipients.find(r => r.id === id)?.isSample;
     // Editing a sample makes it a real record — it must stop being a sample or
@@ -6348,8 +6271,9 @@ function AccountApp() {
       try {
         await updateDoc(sharedDocRef('recipients', id), wasSample ? { ...data, isSample: deleteField() } : data);
         logActivity('updated', 'recipient', updated.name);
-      } catch (e) { saveFailed('your changes', e); }
+      } catch (e) { saveFailed('your changes', e); return false; }
     }
+    return true;
   }
 
   async function addRecipient(recipData) {
@@ -6371,12 +6295,14 @@ function AccountApp() {
 
   async function deleteRecipient(id) {
     if (!guardWrite()) return;
-    const name = recipients.find(r => r.id === id)?.name;
+    const gone = recipients.find(r => r.id === id);
+    const name = gone?.name;
     setRecipients(prev => prev.filter(r => r.id !== id));
     if (selRecipient?.id === id) setSelRecipient(null);
     if (user) {
       try {
         await deleteDoc(sharedDocRef('recipients', id));
+        deleteCardPhotos(photoPaths(gone?.insuranceCards));
         logActivity('deleted', 'recipient', name);
       } catch (e) { saveFailed('the deletion', e); }
     }
@@ -6767,7 +6693,7 @@ function AccountApp() {
 
     // Care tab — recipients list, profiles, and resources (insurance etc.)
     if (tab === "care" || showRecipients) {
-      if (selRecipient) return <RecipientProfile orgId={orgInfo?.id} r={selRecipient} recipients={recipients} onBack={() => { setSelRecipient(null); }} onUpdate={updateRecipient} onDelete={deleteRecipient} doctors={doctors} onAddDoctor={addDoctor} onUpdateDoctor={updateDoctor} onDeleteDoctor={deleteDoctor} appointments={appointments} medSchedules={medSchedules} onSaveMedSchedule={saveMedSchedule} onDeleteMedSchedule={deleteMedSchedule} onLogMedication={logMedication} careChanges={careChanges} onAddCareChange={addCareChange} onDeleteCareChange={deleteCareChange} medications={medications} onAddMed={addMedication} onUpdateMed={updateMedication} onDeleteMed={deleteMedication} resources={resources} onAddResource={addResource} onUpdateResource={updateResource} onDeleteResource={deleteResource} />;
+      if (selRecipient) return <RecipientProfile orgId={orgInfo?.id} canEdit={!isViewer} r={selRecipient} recipients={recipients} onBack={() => { setSelRecipient(null); }} onUpdate={updateRecipient} onDelete={deleteRecipient} doctors={doctors} onAddDoctor={addDoctor} onUpdateDoctor={updateDoctor} onDeleteDoctor={deleteDoctor} appointments={appointments} medSchedules={medSchedules} onSaveMedSchedule={saveMedSchedule} onDeleteMedSchedule={deleteMedSchedule} onLogMedication={logMedication} careChanges={careChanges} onAddCareChange={addCareChange} onDeleteCareChange={deleteCareChange} medications={medications} onAddMed={addMedication} onUpdateMed={updateMedication} onDeleteMed={deleteMedication} resources={resources} onAddResource={addResource} onUpdateResource={updateResource} onDeleteResource={deleteResource} />;
       const list = <CareTab embedded={!orgInfo} recipients={recipients} onSelect={r => setSelRecipient(r)} onAdd={addRecipient} onDelete={deleteRecipient} />;
       if (orgInfo) return list;
       if (!showTodayMeds) return homePage(list);
@@ -6778,7 +6704,7 @@ function AccountApp() {
     if (tab === "calendar")  return <CalendarTab isBusiness={!!orgInfo} appointments={appointments} recipients={recipients} doctors={doctors} onShowAddEvent={(date) => { setAddEventDefaultDate(date || null); setShowAddEvent(true); }} onUpdateAppt={updateAppointment} onDeleteAppt={deleteAppointment} />;
     if (tab === "todo")      return <ListTab logistics={myTodos} teamLogistics={isOrgOwner ? logistics.filter(l => l.createdBy !== user.uid) : null} ownerCanSee={!!orgInfo && !isOrgOwner} onUpdateLogistic={updateLogisticItem} onAddLogistic={addLogisticItem} recipients={recipients} user={user} />;
     if (tab === "resources") return <ResourcesTab resources={resources} onAdd={addResource} onUpdate={updateResource} onDelete={deleteResource} recipients={recipients} user={user} orgId={orgInfo?.id} />;
-    if (tab === "chat")      return <ChatTab messages={chatMessages} setMessages={setChatMessages} />;
+    if (tab === "chat")      return <ChatTab chat={chat} setChat={setChat} user={user} org={orgInfo} orgRole={orgRole} recipients={recipients} />;
   }
 
   return (
