@@ -35,6 +35,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Aiden uses the camera so you can take photos of insurance cards, documents, and the people you care for.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Aiden reads steps, heart rate, and weight to help you track health trends for the people you care for.</string>
 	<key>NSHealthUpdateUsageDescription</key>
