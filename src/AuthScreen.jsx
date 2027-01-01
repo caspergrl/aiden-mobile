@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, sendEmailVerification } from 'firebase/auth';
 import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from './firebase';
+import { Check, Circle } from 'lucide-react';
 import PasswordInput from './PasswordInput';
 import { C, serif, sans } from './theme';
 import LegalDoc from './LegalDocs';
@@ -39,7 +40,7 @@ export default function AuthScreen({ accountDisabled = false }) {
     email:    firstError(requiredError(email, 'Email', sub), emailError(email, sub), srv('email')),
     password: mode === 'forgot' ? '' : firstError(
       requiredError(password, 'Password', sub),
-      mode === 'signup' && sub && password && password.length < 6 ? 'Password must be at least 6 characters' : '',
+      mode === 'signup' && sub && password && !(password.length >= 8 && /[A-Z]/.test(password) && /[0-9]/.test(password)) ? 'Please meet all the password rules below' : '',
       srv('password'),
     ),
     terms: mode === 'signup' && sub && !agreed ? 'Please agree to the terms to create an account' : '',
@@ -48,6 +49,12 @@ export default function AuthScreen({ accountDisabled = false }) {
     if (ERR_FIELD[code]) setServerErr({ field: ERR_FIELD[code], msg });
     else setError(msg);
   }
+  // Same rules as the web app
+  const pwRules = [
+    { label: 'At least 8 characters', ok: password.length >= 8 },
+    { label: 'At least one uppercase letter', ok: /[A-Z]/.test(password) },
+    { label: 'At least one number', ok: /[0-9]/.test(password) },
+  ];
   const fieldStyle = err => ({ width: '100%', background: '#f7f5f2', border: `1px solid ${err ? ERROR_RED : '#ede5d8'}`, borderRadius: 12, padding: '13px 16px', fontSize: 15, fontFamily: sans, color: '#26201a', outline: 'none' });
 
   async function handleSubmit() {
@@ -95,7 +102,7 @@ export default function AuthScreen({ accountDisabled = false }) {
         'auth/user-not-found': 'No account found with that email.',
         'auth/wrong-password': 'Incorrect password.',
         'auth/email-already-in-use': 'An account with this email already exists.',
-        'auth/weak-password': 'Password must be at least 6 characters.',
+        'auth/weak-password': 'Please choose a stronger password.',
         'auth/invalid-email': 'Please enter a valid email address.',
         'auth/invalid-credential': 'Incorrect email or password.',
         'auth/user-disabled': DISABLED_MSG,
@@ -268,6 +275,16 @@ export default function AuthScreen({ accountDisabled = false }) {
                 style={fieldStyle(errors.password)}
               />
               <FieldError msg={errors.password} />
+              {mode === 'signup' && password.length > 0 && (
+                <ul style={{ listStyle: 'none', margin: '10px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {pwRules.map(({ label, ok }) => (
+                    <li key={label} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 14, fontFamily: sans, color: ok ? '#2f6b4f' : '#71656B' }}>
+                      {ok ? <Check size={16} aria-label="Done:" style={{ flexShrink: 0 }} /> : <Circle size={16} aria-label="Needed:" style={{ flexShrink: 0 }} />}
+                      {label}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
 
             {mode === 'signin' && (

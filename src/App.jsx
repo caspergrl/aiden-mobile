@@ -2379,7 +2379,7 @@ function CareTeamSheet({ recipient, recipients = [], initial, onClose, onSave })
   );
 }
 
-function RecipientProfile({ r, canEdit = true, onBack, onUpdate, onDelete, recipients = [], doctors, onAddDoctor, onUpdateDoctor, onDeleteDoctor, appointments, medSchedules = [], onSaveMedSchedule, onDeleteMedSchedule, onLogMedication, careChanges = [], onAddCareChange, onDeleteCareChange, medications = [], onAddMed, onUpdateMed, onDeleteMed, resources = [], onAddResource, onUpdateResource, onDeleteResource, orgId }) {
+function RecipientProfile({ r, onAddEvent, canEdit = true, onBack, onUpdate, onDelete, recipients = [], doctors, onAddDoctor, onUpdateDoctor, onDeleteDoctor, appointments, medSchedules = [], onSaveMedSchedule, onDeleteMedSchedule, onLogMedication, careChanges = [], onAddCareChange, onDeleteCareChange, medications = [], onAddMed, onUpdateMed, onDeleteMed, resources = [], onAddResource, onUpdateResource, onDeleteResource, orgId }) {
   const [tab, setTab] = useState("overview");
   // Older and imported records can lack these lists
   const [data, setData] = useState({ conditions: [], importantNumbers: [], ...r });
@@ -3047,7 +3047,7 @@ function RecipientProfile({ r, canEdit = true, onBack, onUpdate, onDelete, recip
             <Card>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
                 <SectionLabel>Upcoming Appointments</SectionLabel>
-                <button style={{ background: "none", border: "none", color: col, fontSize: 13, fontFamily: sans, fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", gap: 3, marginTop: -12 }}><Plus size={12} /> Add</button>
+                {canEdit && onAddEvent && <button onClick={onAddEvent} aria-label="Add an appointment" style={{ background: "none", border: "none", color: col, fontSize: 13, fontFamily: sans, fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", gap: 3, marginTop: -12, minHeight: 44, padding: 0 }}><Plus size={12} /> Add</button>}
               </div>
               {upcomingAppts.length === 0
                 ? <p style={{ fontSize: 14, color: C.mutedLight, fontFamily: sans }}>No upcoming appointments.</p>
@@ -3489,10 +3489,10 @@ const EVENT_TYPES = [
 const CAL_DAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 
 
-function AddEventScreen({ onBack, onSave, recipients, doctors, notifPrefs, defaultDate, isBusiness }) {
+function AddEventScreen({ onBack, onSave, recipients, doctors, notifPrefs, defaultDate, defaultRecipientId, isBusiness }) {
   const now = new Date();
   const todayStr = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;
-  const [recipientId, setRecipientId] = useState(recipients[0]?.id || "myself");
+  const [recipientId, setRecipientId] = useState(defaultRecipientId || recipients[0]?.id || "myself");
   const [type, setType]               = useState("");
   const [title, setTitle]             = useState("");
   const [date, setDate]               = useState(defaultDate || todayStr);
@@ -6327,11 +6327,11 @@ function AccountApp() {
   );
 
   function renderContent() {
-    if (showAddEvent) return <AddEventScreen onBack={() => { setShowAddEvent(false); setAddEventDefaultDate(null); }} onSave={handleAddAppointments} recipients={recipients} doctors={doctors} notifPrefs={notifPrefs} defaultDate={addEventDefaultDate} isBusiness={!!orgInfo} />;
+    if (showAddEvent) return <AddEventScreen onBack={() => { setShowAddEvent(false); setAddEventDefaultDate(null); }} onSave={handleAddAppointments} recipients={recipients} doctors={doctors} notifPrefs={notifPrefs} defaultDate={addEventDefaultDate} defaultRecipientId={selRecipient?.id} isBusiness={!!orgInfo} />;
 
     // Care tab — recipients list, profiles, and resources (insurance etc.)
     if (tab === "care" || showRecipients) {
-      if (selRecipient) return <RecipientProfile orgId={orgInfo?.id} canEdit={!isViewer} r={selRecipient} recipients={recipients} onBack={() => { setSelRecipient(null); }} onUpdate={updateRecipient} onDelete={deleteRecipient} doctors={doctors} onAddDoctor={addDoctor} onUpdateDoctor={updateDoctor} onDeleteDoctor={deleteDoctor} appointments={appointments} medSchedules={medSchedules} onSaveMedSchedule={saveMedSchedule} onDeleteMedSchedule={deleteMedSchedule} onLogMedication={logMedication} careChanges={careChanges} onAddCareChange={addCareChange} onDeleteCareChange={deleteCareChange} medications={medications} onAddMed={addMedication} onUpdateMed={updateMedication} onDeleteMed={deleteMedication} resources={resources} onAddResource={addResource} onUpdateResource={updateResource} onDeleteResource={deleteResource} />;
+      if (selRecipient) return <RecipientProfile onAddEvent={() => { setAddEventDefaultDate(null); setShowAddEvent(true); }} orgId={orgInfo?.id} canEdit={!isViewer} r={selRecipient} recipients={recipients} onBack={() => { setSelRecipient(null); }} onUpdate={updateRecipient} onDelete={deleteRecipient} doctors={doctors} onAddDoctor={addDoctor} onUpdateDoctor={updateDoctor} onDeleteDoctor={deleteDoctor} appointments={appointments} medSchedules={medSchedules} onSaveMedSchedule={saveMedSchedule} onDeleteMedSchedule={deleteMedSchedule} onLogMedication={logMedication} careChanges={careChanges} onAddCareChange={addCareChange} onDeleteCareChange={deleteCareChange} medications={medications} onAddMed={addMedication} onUpdateMed={updateMedication} onDeleteMed={deleteMedication} resources={resources} onAddResource={addResource} onUpdateResource={updateResource} onDeleteResource={deleteResource} />;
       const list = <CareTab embedded={!orgInfo} recipients={recipients} onSelect={r => setSelRecipient(r)} onAdd={addRecipient} onDelete={deleteRecipient} />;
       if (orgInfo) return list;
       if (!showTodayMeds) return homePage(list);
