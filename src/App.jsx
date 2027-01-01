@@ -7,7 +7,8 @@ import AuthScreen from './AuthScreen';
 import VerifyEmailScreen from './VerifyEmailScreen';
 import { ensureVerifiedToken } from './sendVerification';
 import { SAMPLE_RECIPIENT, SAMPLE_TODO, SAMPLE_BADGE_STYLE } from './sampleData';
-import { fetchEpicPatientProfile, epicInitials, SHOW_EPIC } from './epicProfile';
+import { finishEpicSignIn } from './epic';
+import EpicImport, { EpicAccounts, EpicButton, useEpicAccounts } from './EpicImport';
 import EmptyState from './EmptyState';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import HelpCard, { Sheet, primary, secondary, body } from './HelpCard';
@@ -18,7 +19,6 @@ import ChatTab, { newChat } from './ChatTab';
 import LegalDoc from './LegalDocs';
 import { AiPermission, AiSetting, TermsGate } from './Agreements';
 import { aiAllowed, needsTerms } from './consent';
-import { isoDate } from './localDate';
 import { CARE_TEAM_ROLES, isSharedWithAll, memberRecipientIds, memberAppliesTo, sharingFields, withoutRecipient, sharingLabel } from './careTeam';
 import { Confetti, TodoDone } from './Celebration';
 import DoseConfirmed from './DoseConfirmed';
@@ -31,7 +31,7 @@ import { useFieldErrors, FieldError, errBorder, ERROR_RED, requiredError, phoneE
 import { SEX_OPTIONS, sexLabel, sexError, dobError } from './personBasics';
 import { auth, db, storage } from './firebase';
 import { onAuthStateChanged, signOut, updateProfile, sendPasswordResetEmail } from 'firebase/auth';
-import { collection, doc, getDocs, getDoc, addDoc, updateDoc, deleteDoc, setDoc, writeBatch, query, where, serverTimestamp, deleteField, onSnapshot } from 'firebase/firestore';
+import { collection, doc, getDocs, getDoc, addDoc, updateDoc, deleteDoc, setDoc, writeBatch, query, where, serverTimestamp, deleteField, FieldPath, onSnapshot } from 'firebase/firestore';
 import {
   ref as storageRef, listAll, getMetadata,
   getDownloadURL, uploadBytes, deleteObject,
@@ -409,109 +409,9 @@ async function fetchGCalEvents(accessToken, email) {
   }));
 }
 
-// ─── EPIC SMART on FHIR ───────────────────────────────────────────────────────
-
-const EPIC_BASE      = 'https://fhir.epic.com/interconnect-fhir-oauth';
-const EPIC_AUTH_URL  = `${EPIC_BASE}/oauth2/authorize`;
-const EPIC_TOKEN_URL = `${EPIC_BASE}/oauth2/token`;
-const EPIC_FHIR_R4   = `${EPIC_BASE}/api/FHIR/R4`;
-
-const EPIC_SCOPES = [
-  'openid', 'fhirUser', 'launch/patient',
-  'patient/Patient.read', 'patient/Appointment.read',
-  'patient/MedicationRequest.read', 'patient/Condition.read',
-  'patient/AllergyIntolerance.read', 'patient/Observation.read',
-].join(' ');
-
-function epicClientId() { return import.meta.env.VITE_EPIC_CLIENT_ID || ''; }
-
-function epicAccountKey(patientId) {
-  return patientId
-    ? 'epic_' + patientId.replace(/[^a-zA-Z0-9]/g, '_')
-    : 'epic_anon_' + Date.now();
-}
-
-function epicRedirectUri() {
-  return sessionStorage.getItem('epic_redirect_uri') || window.location.origin;
-}
-
-async function startEpicOAuth(uid) {
-  const verifier  = pkceGenerateVerifier();
-  const challenge = await pkceChallenge(verifier);
-  sessionStorage.setItem('epic_verifier', verifier);
-  sessionStorage.setItem('epic_uid', uid);
-  const native      = await isNativePlatform();
-  const redirectUri = native ? GCAL_NATIVE_SCHEME : window.location.origin;
-  sessionStorage.setItem('epic_redirect_uri', redirectUri);
-  const params = new URLSearchParams({
-    client_id:             epicClientId(),
-    redirect_uri:          redirectUri,
-    response_type:         'code',
-    code_challenge:        challenge,
-    code_challenge_method: 'S256',
-    state:                 'epic_connect',
-  });
-  const scopeParam = EPIC_SCOPES.split(' ').join('+');
-  const authUrl = `${EPIC_AUTH_URL}?${params}&scope=${scopeParam}`;
-  if (native) {
-    const { Browser } = await import('@capacitor/browser');
-    await Browser.open({ url: authUrl });
-  } else {
-    window.location.href = authUrl;
-  }
-}
-
-async function exchangeEpicCode(code, uid) {
-  const startedBy = sessionStorage.getItem('epic_uid');
-  sessionStorage.removeItem('epic_uid');
-  const verifier    = sessionStorage.getItem('epic_verifier') || '';
-  sessionStorage.removeItem('epic_verifier');
-  // Someone else signed in while the first person was connecting
-  if (startedBy !== uid) throw new Error('This connection was started by a different login');
-  const redirectUri = epicRedirectUri();
-  sessionStorage.removeItem('epic_redirect_uri');
-  const resp = await fetch(EPIC_TOKEN_URL, {
-    method:  'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ code, client_id: epicClientId(), redirect_uri: redirectUri, grant_type: 'authorization_code', code_verifier: verifier }),
-  });
-  return resp.json();
-}
-
-async function refreshEpicToken(refreshToken) {
-  const resp = await fetch(EPIC_TOKEN_URL, {
-    method:  'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshToken, client_id: epicClientId() }),
-  });
-  return resp.json();
-}
-
-async function fetchEpicAppointments(accessToken, patientId) {
-  const today = todayStr();
-  const url   = `${EPIC_FHIR_R4}/Appointment?patient=${patientId}&date=ge${today}&_count=100`;
-  const resp  = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/fhir+json' } });
-  if (!resp.ok) throw new Error(`Epic FHIR error ${resp.status}`);
-  const bundle = await resp.json();
-  return (bundle.entry || []).map(e => e.resource).filter(r => r?.resourceType === 'Appointment');
-}
-
-function epicAppointmentToAiden(resource) {
-  const start        = resource.start ? new Date(resource.start) : null;
-  const practitioner = (resource.participant || []).find(p => p.actor?.reference?.startsWith('Practitioner'));
-  const title = resource.description
-    || (practitioner?.actor?.display ? `With ${practitioner.actor.display}` : 'Epic Appointment');
-  return {
-    title,
-    date:    start ? isoDate(start) : '',
-    time:    start ? start.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '',
-    notes: '', recipientId: '', source: 'epic_fhir', epicId: resource.id || '',
-  };
-}
-
 // ─── PROFILE SHEET ────────────────────────────────────────────────────────────
 
-function AccountPage({ user, orgInfo, orgRole, notifPrefs, onSaveNotifPrefs, onClose, onSignOut, onRefresh, onGCalConnected, onEpicSynced }) {
+function AccountPage({ user, orgInfo, orgRole, notifPrefs, onSaveNotifPrefs, onClose, onSignOut, onRefresh, onGCalConnected, epic }) {
   const [subTab, setSubTab] = useState('profile');
   const [showStaffChats, setShowStaffChats] = useState(false); // business owners only
 
@@ -553,7 +453,6 @@ function AccountPage({ user, orgInfo, orgRole, notifPrefs, onSaveNotifPrefs, onC
   const [healthStatus, setHealthStatus]   = useState('idle'); // idle | requesting | connected | unavailable
   const [healthData, setHealthData]       = useState(null);
   const [gcalSyncing, setGcalSyncing]     = useState({}); // { [tokenKey]: bool }
-  const [epicSyncing, setEpicSyncing]     = useState({});
 
   // Load connection metadata from Firestore; tokens live in device secure storage
   useEffect(() => {
@@ -581,10 +480,8 @@ function AccountPage({ user, orgInfo, orgRole, notifPrefs, onSaveNotifPrefs, onC
     setConnLoading(true);
     try {
       await clearTokens(user.uid, key);
-      // Remove this account's entry from the googleCalendars map in Firestore
-      const updated = { ...(connStatus.googleCalendars || {}) };
-      delete updated[key];
-      await setDoc(doc(db, 'users', user.uid, 'connections', 'status'), { googleCalendars: updated }, { merge: true });
+      // Merging a shorter list would leave this one in place, so remove it by name
+      await updateDoc(doc(db, 'users', user.uid, 'connections', 'status'), new FieldPath('googleCalendars', key), deleteField());
       setConnStatus(p => {
         const cals = { ...(p.googleCalendars || {}) };
         delete cals[key];
@@ -664,73 +561,6 @@ function AccountPage({ user, orgInfo, orgRole, notifPrefs, onSaveNotifPrefs, onC
     setConnStatus(p => ({ ...p, health: null }));
     setHealthData(null);
     setHealthStatus('idle');
-  }
-
-  const epicAccounts = Object.entries(connStatus.epicAccounts || {})
-    .map(([key, meta]) => ({ key, ...meta }))
-    .sort((a, b) => (a.connectedAt || 0) - (b.connectedAt || 0));
-
-  async function handleConnectEpic() {
-    if (!epicClientId()) {
-      setConnError('Epic client ID not configured — add VITE_EPIC_CLIENT_ID to .env');
-      return;
-    }
-    setConnError('');
-    await startEpicOAuth(user.uid);
-  }
-
-  async function handleDisconnectEpic(key) {
-    try {
-      clearTokens(user.uid, key);
-      const snap  = await getDocs(query(collection(db, 'users', user.uid, 'appointments'), where('epicKey', '==', key)));
-      const batch = writeBatch(db);
-      snap.forEach(d => batch.delete(d.ref));
-      await batch.commit();
-      const updated = { ...(connStatus.epicAccounts || {}) };
-      delete updated[key];
-      await setDoc(doc(db, 'users', user.uid, 'connections', 'status'), { epicAccounts: updated }, { merge: true });
-      setConnStatus(p => {
-        const accs = { ...(p.epicAccounts || {}) };
-        delete accs[key];
-        return { ...p, epicAccounts: accs };
-      });
-    } catch { setConnError('Could not disconnect — try again.'); }
-  }
-
-  async function handleSyncEpic(key, patientId) {
-    setEpicSyncing(p => ({ ...p, [key]: true })); setConnError('');
-    try {
-      let stored = await loadTokens(user.uid, key);
-      if (!stored?.accessToken) throw new Error('Not connected — please reconnect Epic.');
-      let { accessToken, refreshToken } = stored;
-      if (stored.expiresAt && stored.expiresAt < Date.now() + 60000) {
-        const refreshed = await refreshEpicToken(refreshToken);
-        if (!refreshed.access_token) throw new Error('Session expired — please reconnect Epic.');
-        accessToken = refreshed.access_token;
-        await saveTokens(user.uid, key, { ...stored, accessToken, expiresAt: Date.now() + (refreshed.expires_in || 3600) * 1000 });
-      }
-      const resources = await fetchEpicAppointments(accessToken, patientId || '');
-      const apts      = resources.map(r => ({ ...epicAppointmentToAiden(r), epicKey: key }));
-      const batch     = writeBatch(db);
-      const colRef    = collection(db, 'users', user.uid, 'appointments');
-      const existing  = await getDocs(query(colRef, where('epicKey', '==', key)));
-      existing.forEach(d => batch.delete(d.ref));
-      apts.forEach(a => batch.set(doc(colRef), a));
-      await batch.commit();
-      const prev = connStatus.epicAccounts?.[key] || {};
-      // Refresh the patient's name/photo on each sync (also backfills older connections)
-      const profile = await fetchEpicPatientProfile(EPIC_FHIR_R4, accessToken, patientId || '');
-      const meta = {
-        ...prev,
-        connectedAt: prev.connectedAt || Date.now(), lastSync: Date.now(), patientId: patientId || '', eventCount: apts.length,
-        patientName:  profile.patientName  || prev.patientName  || '',
-        patientPhoto: profile.patientPhoto || prev.patientPhoto || '',
-      };
-      await setDoc(doc(db, 'users', user.uid, 'connections', 'status'), { epicAccounts: { [key]: meta } }, { merge: true });
-      setConnStatus(p => ({ ...p, epicAccounts: { ...(p.epicAccounts || {}), [key]: meta } }));
-      onEpicSynced?.(apts);
-    } catch (e) { setConnError(e.message || 'Sync failed — try reconnecting.'); }
-    setEpicSyncing(p => ({ ...p, [key]: false }));
   }
 
   const [np, setNp]               = useState(notifPrefs); // { email, sms, phone }
@@ -1093,61 +923,12 @@ function AccountPage({ user, orgInfo, orgRole, notifPrefs, onSaveNotifPrefs, onC
           </div>
 
           {/* ── Epic Health Records card ── */}
-          {(SHOW_EPIC || epicAccounts.length > 0) && <div style={{ borderRadius:16, border:`1px solid ${C.border}`, overflow:'hidden', marginBottom:16, background:'white' }}>
-            <div style={{ padding:16, display:'flex', alignItems:'center', gap:12 }}>
-              <div style={{ width:40, height:40, borderRadius:12, background:'linear-gradient(135deg,#2a6496,#1a4a7a)', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0, fontSize:20 }}>
-                🏥
-              </div>
-              <div style={{ flex:1, minWidth:0 }}>
-                <p style={{ fontSize:15, fontWeight:700, color:C.text, fontFamily:sans, margin:0 }}>Epic Health Records</p>
-                <p style={{ fontSize:13, color:C.muted, fontFamily:sans, margin:0, marginTop:2 }}>MyChart appointments</p>
-              </div>
-              {epicAccounts.length > 0 && (
-                <span style={{ fontSize:12, fontWeight:700, color:'#3a6e58', background:'#f0f7f4', borderRadius:8, padding:'4px 8px', flexShrink:0 }}>
-                  {epicAccounts.length === 1 ? 'Connected' : `${epicAccounts.length} accounts`}
-                </span>
-              )}
+          {epic.offered && (
+            <div style={{ borderRadius:16, background:'white', boxShadow:CARD_SHADOW_SM, padding:16, marginBottom:16 }}>
+              <h3 style={{ fontSize:16, fontWeight:700, color:C.text, fontFamily:sans, marginBottom:8 }}>MyChart</h3>
+              <EpicAccounts {...epic} />
             </div>
-            <div style={{ padding:16 }}>
-              <p style={{ fontSize:13, color:C.muted, fontFamily:sans, lineHeight:1.6, marginBottom:12 }}>
-                Pull upcoming appointments from your Epic MyChart accounts into Aiden. Nothing is written back.
-              </p>
-              {epicAccounts.map(({ key, patientId, lastSync, eventCount, patientName, patientPhoto }) => (
-                <div key={key} style={{ background:C.bg, borderRadius:10, padding:16, marginBottom:8 }}>
-                  <div style={{ marginBottom:6, display:'flex', alignItems:'center', gap:10 }}>
-                    {patientPhoto
-                      ? <img src={patientPhoto} alt="" style={{ width:32, height:32, borderRadius:'50%', objectFit:'cover', flexShrink:0 }}/>
-                      : <div aria-hidden="true" style={{ width:32, height:32, borderRadius:'50%', background:'#e3edf6', color:'#2a6496', display:'flex', alignItems:'center', justifyContent:'center', fontSize:13, fontWeight:800, fontFamily:sans, flexShrink:0 }}>
-                          {patientName ? epicInitials(patientName) : <Activity size={14}/>}
-                        </div>}
-                    <div style={{ minWidth:0 }}>
-                    <p style={{ fontSize:14, fontWeight:600, color:C.text, fontFamily:sans, margin:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{patientName || 'Epic MyChart'}</p>
-                    {patientName && <p style={{ fontSize:12, color:C.muted, fontFamily:sans, margin:0, marginTop:1 }}>Epic MyChart</p>}
-                    <p style={{ fontSize:12, color:C.mutedLight, fontFamily:sans, margin:0, marginTop:2 }}>
-                      {lastSync
-                        ? `Synced ${new Date(lastSync).toLocaleDateString([], { month:'short', day:'numeric', hour:'2-digit', minute:'2-digit' })}${eventCount != null ? ` · ${eventCount} appointments` : ''}`
-                        : 'Connected — tap Sync to import'}
-                    </p>
-                    </div>
-                  </div>
-                  <div style={{ display:'flex', gap:8 }}>
-                    <button onClick={() => handleSyncEpic(key, patientId)} disabled={!!epicSyncing[key]}
-                      style={{ flex:1, background:'white', border:`1px solid ${C.border}`, borderRadius:8, padding:'7px 0', fontSize:13, fontWeight:600, fontFamily:sans, color:C.text, cursor:'pointer', opacity:epicSyncing[key]?0.7:1 }}>
-                      {epicSyncing[key] ? 'Syncing…' : 'Sync now'}
-                    </button>
-                    <button onClick={() => handleDisconnectEpic(key)}
-                      style={{ background:'none', border:`1px solid ${C.border}`, borderRadius:8, padding:'7px 12px', fontSize:13, color:C.muted, fontFamily:sans, cursor:'pointer' }}>
-                      Disconnect
-                    </button>
-                  </div>
-                </div>
-              ))}
-              {SHOW_EPIC && <button onClick={handleConnectEpic}
-                style={{ width:'100%', background: epicAccounts.length ? 'white' : 'linear-gradient(135deg,#2a6496,#1a4a7a)', color: epicAccounts.length ? '#444' : 'white', border: epicAccounts.length ? `1px solid ${C.border}` : 'none', borderRadius:10, padding:'10px 0', fontSize:14, fontWeight:700, fontFamily:sans, cursor:'pointer', marginTop: epicAccounts.length ? 4 : 0 }}>
-                {epicAccounts.length ? 'Add another Epic account' : 'Connect with Epic MyChart'}
-              </button>}
-            </div>
-          </div>}
+          )}
 
         </>)}
       </div>
@@ -2379,7 +2160,7 @@ function CareTeamSheet({ recipient, recipients = [], initial, onClose, onSave })
   );
 }
 
-function RecipientProfile({ r, onAddEvent, canEdit = true, onBack, onUpdate, onDelete, recipients = [], doctors, onAddDoctor, onUpdateDoctor, onDeleteDoctor, appointments, medSchedules = [], onSaveMedSchedule, onDeleteMedSchedule, onLogMedication, careChanges = [], onAddCareChange, onDeleteCareChange, medications = [], onAddMed, onUpdateMed, onDeleteMed, resources = [], onAddResource, onUpdateResource, onDeleteResource, orgId }) {
+function RecipientProfile({ r, onEpicImport, onAddEvent, canEdit = true, onBack, onUpdate, onDelete, recipients = [], doctors, onAddDoctor, onUpdateDoctor, onDeleteDoctor, appointments, medSchedules = [], onSaveMedSchedule, onDeleteMedSchedule, onLogMedication, careChanges = [], onAddCareChange, onDeleteCareChange, medications = [], onAddMed, onUpdateMed, onDeleteMed, resources = [], onAddResource, onUpdateResource, onDeleteResource, orgId }) {
   const [tab, setTab] = useState("overview");
   // Older and imported records can lack these lists
   const [data, setData] = useState({ conditions: [], importantNumbers: [], ...r });
@@ -2723,6 +2504,8 @@ function RecipientProfile({ r, onAddEvent, canEdit = true, onBack, onUpdate, onD
             </div>
           )}
         </div>
+
+        {onEpicImport && canEdit && !data.isSample && <EpicButton onClick={onEpicImport} style={{ marginTop: 8 }}>Import from MyChart</EpicButton>}
 
         <SectionSelect value={tab} onChange={id => { setTab(id); setEditSection(null); }} style={{ marginTop: 16 }}
           sections={[["overview", "Overview"], ["team", "Care Team"], ["guidance", "Guidance"], ["changes", "Changes"], ["notes", "Notes"], ["docs", "Documents"]]} />
@@ -5228,7 +5011,7 @@ function SupportSection({ onBack }) {
 
 // ─── CARE TAB ─────────────────────────────────────────────────────────────────
 
-function CareTab({ embedded = false, recipients, onSelect, onAdd, onDelete }) {
+function CareTab({ onEpicImport, embedded = false, recipients, onSelect, onAdd, onDelete }) {
   const [showAdd, setShowAdd] = useState(false);
   const BLANK_CT = { name:"", nickname:"", birthdate:"", sex:"", relationship:"", email:"", phone:"", street:"", city:"", state:"", zip:"", facilityType:null, conditions:[], medications:[], insurancePlans:[], notes:"", importantNumbers:[], photo:null, mobility:[] };
   const [form, setForm]       = useState(BLANK_CT);
@@ -5316,6 +5099,7 @@ function CareTab({ embedded = false, recipients, onSelect, onAdd, onDelete }) {
               <h3 style={{ fontSize:20, fontWeight:600, fontFamily:serif, color:C.text }}>Add Care Recipient</h3>
               <button onClick={() => setShowAdd(false)} style={{ background:"none", border:"none", cursor:"pointer", padding:4 }}><X size={20} color={C.muted}/></button>
             </div>
+            {onEpicImport && <EpicButton onClick={() => { setShowAdd(false); onEpicImport(); }} style={{ marginBottom: 20 }}>Fill in from MyChart</EpicButton>}
             <div style={{ display:"flex", flexDirection:"column", gap:10 }}>
               <EditInput value={form.name} onChange={v => setForm(f=>({...f,name:v}))} placeholder="Full name *" error={addErrors.name}/>
               <div>
@@ -5517,15 +5301,15 @@ function AccountApp() {
   }
 
   // ── Epic OAuth callback ───────────────────────────────────────────────────────
-  const [pendingEpicCode, setPendingEpicCode] = useState(null);
+  const [pendingEpic, setPendingEpic] = useState(null); // { code }, without a code if they chose not to share
 
   // Web: detect redirect back with ?code=...&state=epic_connect
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const code   = params.get('code');
     const state  = params.get('state');
-    if (code && state === 'epic_connect') {
-      setPendingEpicCode(code);
+    if (state === 'epic_connect') {
+      setPendingEpic({ code });
       window.history.replaceState({}, '', window.location.pathname);
     }
   }, []);
@@ -5542,9 +5326,9 @@ function AccountApp() {
             const parsed = new URL(url);
             const code   = parsed.searchParams.get('code');
             const state  = parsed.searchParams.get('state');
-            if (code && state === 'epic_connect') {
+            if (state === 'epic_connect') {
+              setPendingEpic({ code });
               await Browser.close();
-              setPendingEpicCode(code);
             }
           } catch {}
         });
@@ -5555,38 +5339,25 @@ function AccountApp() {
   }, []);
 
   useEffect(() => {
-    if (!pendingEpicCode || !user) return;
-    (async () => {
-      try {
-        const tokens = await exchangeEpicCode(pendingEpicCode, user.uid);
-        if (tokens.access_token) {
-          const patientId = tokens.patient || '';
-          const key       = epicAccountKey(patientId);
-          await saveTokens(user.uid, key, {
-            accessToken:  tokens.access_token,
-            refreshToken: tokens.refresh_token || null,
-            expiresAt:    Date.now() + (tokens.expires_in || 3600) * 1000,
-            patientId,
-          });
-          const profile     = await fetchEpicPatientProfile(EPIC_FHIR_R4, tokens.access_token, patientId);
-          const accountMeta = { connectedAt: Date.now(), patientId, ...profile };
-          await setDoc(doc(db, 'users', user.uid, 'connections', 'status'), {
-            epicAccounts: { [key]: accountMeta },
-          }, { merge: true });
-          setShowProfile(true);
-        }
-      } catch (e) { console.error('Epic token exchange error:', e); }
-      setPendingEpicCode(null);
-    })();
-  }, [pendingEpicCode, user]);
+    if (!pendingEpic || !user) return;
+    setPendingEpic(null);
+    finishEpicSignIn(pendingEpic.code, user.uid).then(openEpic);
+  }, [pendingEpic, user]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  function handleEpicSynced(apts) {
-    if (orgInfo) { notify('Epic appointments only show in a personal account, not in your business one.'); return; }
-    const key = apts[0]?.epicKey;
-    setAppointments(prev => [
-      ...prev.filter(a => a.source !== 'epic_fhir' || (key && a.epicKey !== key)),
-      ...apts,
-    ]);
+  // ── MyChart import: personal accounts only ──────────────────────────────────
+  const [epicStart, setEpicStart] = useState(null); // what the import was opened for
+  const [epicChanges, setEpicChanges] = useState(0);
+  const [epicSaves, setEpicSaves] = useState(0); // starts the profile afresh with what was added
+  const epicSaved = useRef(null);
+  const { accounts: epicAccounts, offered: epicOffered } = useEpicAccounts(user?.uid, !!user && orgResolved && !orgInfo, epicChanges);
+  const openEpic = start => setEpicStart({ ...start, at: Date.now() });
+  async function closeEpic() {
+    setEpicStart(null);
+    const saved = epicSaved.current;
+    epicSaved.current = null;
+    const person = (await saved?.loaded)?.find(r => r.id === saved.id);
+    setEpicChanges(n => n + 1);
+    if (person) { setEpicSaves(n => n + 1); setShowProfile(false); setShowAddEvent(false); setShowTodayMeds(false); setTab('care'); setSelRecipient(person); }
   }
 
   // `user` is only set once the email is verified, so nothing loads or saves
@@ -5892,7 +5663,8 @@ function AccountApp() {
       ]);
 
       if (run !== loadRun.current) return; // a newer load has taken over
-      setRecipients(recSnap.docs.map(d => ({ ...d.data(), id: d.id })));
+      const people = recSnap.docs.map(d => ({ ...d.data(), id: d.id }));
+      setRecipients(people);
       setAppointments(apptSnap.docs.map(d => ({ ...d.data(), id: d.id })));
       setLogistics(logSnap.docs.map(d => ({ ...d.data(), id: d.id })).filter(mine));
       setDoctors(docSnap.docs.map(d => ({ ...d.data(), id: d.id })));
@@ -5900,6 +5672,8 @@ function AccountApp() {
       setResources(resSnap.docs.map(d => ({ ...d.data(), id: d.id })).filter(mine));
       setCareChanges(chgSnap.docs.map(d => ({ ...d.data(), id: d.id })));
       setMedications(medsSnap.docs.map(d => ({ ...d.data(), id: d.id })));
+      if (!quiet) setDataLoading(false);
+      return people;
     } catch (e) {
       console.error('Error loading data:', e);
       if (!quiet) notify("Couldn't load everything. Pull to refresh or reopen the app.");
@@ -6332,8 +6106,8 @@ function AccountApp() {
 
     // Care tab — recipients list, profiles, and resources (insurance etc.)
     if (tab === "care" || showRecipients) {
-      if (selRecipient) return <RecipientProfile onAddEvent={() => { setAddEventDefaultDate(null); setShowAddEvent(true); }} orgId={orgInfo?.id} canEdit={!isViewer} r={selRecipient} recipients={recipients} onBack={() => { setSelRecipient(null); }} onUpdate={updateRecipient} onDelete={deleteRecipient} doctors={doctors} onAddDoctor={addDoctor} onUpdateDoctor={updateDoctor} onDeleteDoctor={deleteDoctor} appointments={appointments} medSchedules={medSchedules} onSaveMedSchedule={saveMedSchedule} onDeleteMedSchedule={deleteMedSchedule} onLogMedication={logMedication} careChanges={careChanges} onAddCareChange={addCareChange} onDeleteCareChange={deleteCareChange} medications={medications} onAddMed={addMedication} onUpdateMed={updateMedication} onDeleteMed={deleteMedication} resources={resources} onAddResource={addResource} onUpdateResource={updateResource} onDeleteResource={deleteResource} />;
-      const list = <CareTab embedded={!orgInfo} recipients={recipients} onSelect={r => setSelRecipient(r)} onAdd={addRecipient} onDelete={deleteRecipient} />;
+      if (selRecipient) return <RecipientProfile key={`${selRecipient.id}-${epicSaves}`} onEpicImport={epicOffered ? () => openEpic({ forWho: selRecipient.id }) : null} onAddEvent={() => { setAddEventDefaultDate(null); setShowAddEvent(true); }} orgId={orgInfo?.id} canEdit={!isViewer} r={selRecipient} recipients={recipients} onBack={() => { setSelRecipient(null); }} onUpdate={updateRecipient} onDelete={deleteRecipient} doctors={doctors} onAddDoctor={addDoctor} onUpdateDoctor={updateDoctor} onDeleteDoctor={deleteDoctor} appointments={appointments} medSchedules={medSchedules} onSaveMedSchedule={saveMedSchedule} onDeleteMedSchedule={deleteMedSchedule} onLogMedication={logMedication} careChanges={careChanges} onAddCareChange={addCareChange} onDeleteCareChange={deleteCareChange} medications={medications} onAddMed={addMedication} onUpdateMed={updateMedication} onDeleteMed={deleteMedication} resources={resources} onAddResource={addResource} onUpdateResource={updateResource} onDeleteResource={deleteResource} />;
+      const list = <CareTab onEpicImport={epicOffered ? () => openEpic({ forWho: 'new' }) : null} embedded={!orgInfo} recipients={recipients} onSelect={r => setSelRecipient(r)} onAdd={addRecipient} onDelete={deleteRecipient} />;
       if (orgInfo) return list;
       if (!showTodayMeds) return homePage(list);
     }
@@ -6422,8 +6196,17 @@ function AccountApp() {
           onSignOut={() => { signOut(auth); setShowProfile(false); }}
           onRefresh={() => setUser({ ...auth.currentUser })}
           onGCalConnected={handleGCalConnected}
-          onEpicSynced={handleEpicSynced}
+          epic={{
+            offered: epicOffered, uid: user.uid, accounts: epicAccounts, recipients,
+            onImport: key => openEpic({ key, forWho: '' }),
+            onConnect: () => openEpic({ connect: true, forWho: '' }),
+            onDisconnected: () => { setEpicChanges(n => n + 1); loadUserData(user.uid, orgInfo, { quiet: true }); },
+          }}
         />
+      )}
+      {epicStart && !orgInfo && !dataLoading && (
+        <EpicImport key={epicStart.at} uid={user.uid} start={epicStart} recipients={recipients} medications={medications} doctors={doctors} appointments={appointments}
+          canAdd onClose={closeEpic} onSaved={id => { epicSaved.current = { id, loaded: loadUserData(user.uid, orgInfo, { quiet: true }) }; }} />
       )}
 
       <AiPermission uid={user.uid} onOpen={setLegalDoc} />
