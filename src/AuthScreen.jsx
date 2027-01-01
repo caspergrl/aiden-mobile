@@ -4,6 +4,9 @@ import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import PasswordInput from './PasswordInput';
 import { C, serif, sans } from './theme';
+import LegalDoc from './LegalDocs';
+import { TermsCheckbox } from './Agreements';
+import { termsFields } from './consent';
 import { sendBrandedVerification } from './sendVerification';
 import { useFieldErrors, FieldError, ERROR_RED, requiredError, emailError, firstError } from './validation';
 
@@ -23,7 +26,8 @@ const DISABLED_MSG = 'This account has been disabled. If you think this is a mis
 // accountDisabled: the app just signed them out because an admin disabled the account
 export default function AuthScreen({ accountDisabled = false }) {
   const [mode, setMode] = useState('signin'); // 'signin' | 'signup' | 'forgot'
-  const [audience, setAudience] = useState('individuals'); // 'individuals' | 'businesses'
+  const [agreed, setAgreed] = useState(false);
+  const [legalDoc, setLegalDoc] = useState(null); // 'terms' | 'privacy'
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -38,6 +42,7 @@ export default function AuthScreen({ accountDisabled = false }) {
       mode === 'signup' && sub && password && password.length < 6 ? 'Password must be at least 6 characters' : '',
       srv('password'),
     ),
+    terms: mode === 'signup' && sub && !agreed ? 'Please agree to the terms to create an account' : '',
   }));
   function showAuthError(code, msg) {
     if (ERR_FIELD[code]) setServerErr({ field: ERR_FIELD[code], msg });
@@ -73,7 +78,7 @@ export default function AuthScreen({ accountDisabled = false }) {
         try {
           await setDoc(doc(db, 'users', u.uid), {
             uid: u.uid, email: u.email, name: '',
-            role: 'user', status: 'active', createdAt: serverTimestamp(),
+            role: 'user', status: 'active', createdAt: serverTimestamp(), ...termsFields(),
           });
         } catch (perr) {
           console.error('Saving the new profile failed:', perr?.code, perr?.message);
@@ -169,28 +174,7 @@ export default function AuthScreen({ accountDisabled = false }) {
         <p style={{ fontSize: 14, color: '#71656B', fontFamily: sans, marginTop: 8, letterSpacing: 0.3 }}>your caregiving companion</p>
       </div>
 
-      {/* Audience toggle — only when creating an account. At sign-in the account
-          itself says whether it belongs to a business. */}
       {mode === 'signup' && (
-        <div style={{ display: 'flex', background: '#f0ebe5', borderRadius: 12, padding: 3, marginBottom: 28, width: '100%', maxWidth: 360 }}>
-          {[{ key: 'individuals', label: 'For individuals' }, { key: 'businesses', label: 'For businesses' }].map(({ key, label }) => (
-            <button key={key} onClick={() => setAudience(key)}
-              style={{ flex: 1, padding: '9px 0', borderRadius: 9, border: 'none', background: audience === key ? '#fff' : 'transparent', color: audience === key ? '#26201a' : '#71656B', fontFamily: sans, fontSize: 14, fontWeight: 700, cursor: 'pointer', transition: 'all 0.15s', boxShadow: audience === key ? '0 1px 4px rgba(80,40,20,0.1)' : 'none' }}
-            >{label}</button>
-          ))}
-        </div>
-      )}
-
-      {/* Audience context note */}
-      {mode === 'signup' && audience === 'businesses' && (
-        <div style={{ width: '100%', maxWidth: 360, background: '#edf3fe', borderRadius: 12, padding: '12px 14px', marginBottom: 20, border: '1px solid #c0d0f0' }}>
-          <p style={{ fontSize: 14, fontWeight: 700, color: '#2a4a8a', fontFamily: sans, marginBottom: 2 }}>For care facilities & agencies</p>
-          <p style={{ fontSize: 13, color: '#4a6aaa', fontFamily: sans, lineHeight: 1.55 }}>
-            Sign up below. After signing in, go to <strong>Account → Upgrade to Business</strong> to set up your organisation and invite your team.
-          </p>
-        </div>
-      )}
-      {mode === 'signup' && audience === 'individuals' && (
         <div style={{ width: '100%', maxWidth: 360, marginBottom: 8 }}>
           <p style={{ fontSize: 13, color: '#71656B', fontFamily: sans, textAlign: 'center', lineHeight: 1.5 }}>
             Up to 3 care recipients, all features free
@@ -297,6 +281,12 @@ export default function AuthScreen({ accountDisabled = false }) {
               </div>
             )}
 
+            {mode === 'signup' && (
+              <div style={{ marginTop: 16 }}>
+                <TermsCheckbox checked={agreed} onChange={setAgreed} error={errors.terms} onOpen={setLegalDoc} />
+              </div>
+            )}
+
             {error && (
               <p role="alert" style={{ fontSize: 13, color: '#904848', fontFamily: sans, marginBottom: 12, padding: '8px 12px', background: '#fdf6f5', borderRadius: 8, marginTop: 8 }}>{error}</p>
             )}
@@ -319,6 +309,7 @@ export default function AuthScreen({ accountDisabled = false }) {
           </>
         )}
       </div>
+      {legalDoc && <LegalDoc which={legalDoc} onClose={() => setLegalDoc(null)} />}
     </div>
   );
 }

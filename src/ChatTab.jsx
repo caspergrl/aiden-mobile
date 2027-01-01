@@ -6,6 +6,8 @@ import { db } from './firebase';
 import { C, serif, sans, CARD_SHADOW_SM } from './theme';
 import { spaceDoc, authorMark, chatDocId } from './space';
 import { checkEmergency } from './emergencyCheck';
+import { aiAllowed } from './consent';
+import { todayISO } from './localDate';
 import { renderMarkdown } from './renderMarkdown';
 
 const SUGGESTIONS = [
@@ -50,10 +52,13 @@ export default function ChatTab({ chat, setChat, user, org, orgRole, recipients 
     if (!text || waiting) return;
     // An answer that arrives after a new chat, or another account, has opened is dropped
     const update = change => setChat(c => (c.id === chat.id ? { ...c, ...change(c) } : c));
+    // Emergency numbers show at once, before asking to use AI or waiting for it
+    const found = checkEmergency(text);
+    update(() => ({ error: '', emergency: found.isEmergency ? found : null }));
+    if (!(await aiAllowed())) return; // what they wrote stays in the box
     const asked = { role: 'user', text, ts: Date.now() };
     const sent  = [...messages, asked];
-    const found = checkEmergency(text);
-    update(() => ({ messages: sent, waiting: true, error: '', emergency: found.isEmergency ? found : null }));
+    update(() => ({ messages: sent, waiting: true }));
     setInput('');
     if (!started) {
       setDoc(spaceDoc(db, user.uid, org?.id, 'conversations', chatDocId(user.uid, org?.id, chat.id)), {
@@ -63,7 +68,7 @@ export default function ChatTab({ chat, setChat, user, org, orgRole, recipients 
     }
     try {
       const { data } = await httpsCallable(getFunctions(), 'askAiden')({
-        messages: sent, conversationId: chat.id, actions: false,
+        messages: sent, conversationId: chat.id, actions: false, today: todayISO(),
         scopedRecipientId: !org && recipients.length === 1 ? recipients[0].id : null,
       });
       update(c => ({ messages: [...c.messages, { role: 'assistant', text: data.text, ts: Date.now() }], waiting: false }));

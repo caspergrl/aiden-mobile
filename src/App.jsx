@@ -7,14 +7,18 @@ import AuthScreen from './AuthScreen';
 import VerifyEmailScreen from './VerifyEmailScreen';
 import { ensureVerifiedToken } from './sendVerification';
 import { SAMPLE_RECIPIENT, SAMPLE_TODO, SAMPLE_BADGE_STYLE } from './sampleData';
-import { fetchEpicPatientProfile, epicInitials } from './epicProfile';
+import { fetchEpicPatientProfile, epicInitials, SHOW_EPIC } from './epicProfile';
 import EmptyState from './EmptyState';
 import { getFunctions, httpsCallable } from 'firebase/functions';
-import HelpCard from './HelpCard';
+import HelpCard, { Sheet, primary, secondary, body } from './HelpCard';
 import InsuranceCards from './InsuranceCards';
 import SectionSelect from './SectionSelect';
-import { cardsForGuidance, plansWithoutCard, deleteCardPhotos, photoPaths } from './insuranceCard';
+import { cardsForGuidance, plansWithoutCard } from './insuranceCard';
 import ChatTab, { newChat } from './ChatTab';
+import LegalDoc from './LegalDocs';
+import { AiPermission, AiSetting, TermsGate } from './Agreements';
+import { aiAllowed, needsTerms } from './consent';
+import { isoDate } from './localDate';
 import { CARE_TEAM_ROLES, isSharedWithAll, memberRecipientIds, memberAppliesTo, sharingFields, withoutRecipient, sharingLabel } from './careTeam';
 import { Confetti, TodoDone } from './Celebration';
 import DoseConfirmed from './DoseConfirmed';
@@ -245,110 +249,13 @@ function SheetFooter({ children, padX = 20, padBottom = 44, style }) {
   );
 }
 
-function LegalDocSheet({ title, onClose, children }) {
-  return (
-    <div style={{ position:"fixed", inset:0, zIndex:500, display:"flex", flexDirection:"column" }}>
-      <div style={{ position:"absolute", inset:0, background:"rgba(38,32,26,0.45)" }} onClick={onClose}/>
-      <div style={{ position:"relative", background:"#fff", flex:1, marginTop:60, borderRadius:"22px 22px 0 0", display:"flex", flexDirection:"column", zIndex:1 }}>
-        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", padding:"20px 20px 16px", borderBottom:`1px solid ${C.border}`, flexShrink:0 }}>
-          <h3 style={{ fontSize:18, fontWeight:700, fontFamily:serif, color:C.text, margin:0 }}>{title}</h3>
-          <button onClick={onClose} style={{ background:"none", border:"none", cursor:"pointer", padding:4 }}><X size={18} color={C.muted}/></button>
-        </div>
-        <div style={{ flex:1, overflowY:"auto", padding:"20px 20px 48px" }}>
-          {children}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-const legalP  = { fontSize:15, color:"#4a4038", lineHeight:1.85, marginBottom:14, fontFamily:sans };
-const legalH2 = { fontSize:16, fontWeight:700, color:C.text, fontFamily:serif, marginBottom:10, marginTop:28 };
-const legalUl = { fontSize:15, color:"#4a4038", lineHeight:1.85, paddingLeft:20, marginBottom:14, fontFamily:sans };
-
-function PrivacyPolicyContent() {
-  return (
-    <>
-      <p style={{ fontSize:12, color:C.mutedLight, fontFamily:sans, marginBottom:20 }}>Effective date: July 5, 2026</p>
-      <p style={legalP}>Aiden Caregiving, LLC ("we," "our," or "us") is committed to protecting the privacy of the caregivers and families who use our platform. This Privacy Policy explains what information we collect, how we use it, and the choices you have regarding your data.</p>
-      <p style={{ ...legalH2 }}>1. Information We Collect</p>
-      <p style={legalP}><strong>Account information.</strong> When you create an account, we collect your name, email address, and a hashed password.</p>
-      <p style={legalP}><strong>Care recipient information.</strong> You may choose to enter information about the people you care for, including their name, age, medical conditions, medications, insurance plans, doctors, and care notes. This information is provided voluntarily and stored securely in your account.</p>
-      <p style={legalP}><strong>Appointment and scheduling data.</strong> We store appointments, reminders, and calendar events you create within Aiden.</p>
-      <p style={legalP}><strong>AI assistant conversations.</strong> When you use Ask Aiden, your messages and generated responses are associated with your account.</p>
-      <p style={legalP}><strong>Usage data.</strong> We collect standard technical information — device type, OS, IP address, and actions taken — to improve the service and diagnose issues.</p>
-      <p style={{ ...legalH2 }}>2. How We Use Your Information</p>
-      <ul style={legalUl}>
-        <li>Provide, maintain, and improve the Aiden platform</li>
-        <li>Personalise your experience based on your care recipients</li>
-        <li>Send appointment reminders and notifications you have requested</li>
-        <li>Power the Ask Aiden AI assistant</li>
-        <li>Respond to support requests and communicate about your account</li>
-        <li>Detect and prevent fraud and security incidents</li>
-      </ul>
-      <p style={legalP}>We do not use your health information to serve you advertisements.</p>
-      <p style={{ ...legalH2 }}>3. Data Storage and Security</p>
-      <p style={legalP}>All data is stored using Firebase (Google Cloud Platform), which maintains SOC 2 Type II and ISO 27001 compliance. Data is encrypted at rest and in transit. Access within our systems is restricted to authorised personnel.</p>
-      <p style={{ ...legalH2 }}>4. Information Sharing</p>
-      <p style={legalP}><strong>We do not sell your personal information.</strong> We share data only with trusted service providers who process it on our behalf, when required by law, or in a business transfer (with advance notice to you).</p>
-      <p style={{ ...legalH2 }}>5. Health Information</p>
-      <p style={legalP}>Aiden is a personal organisation tool, not a HIPAA covered entity. Health information you enter is stored as general user data. Always consult qualified professionals for medical decisions.</p>
-      <p style={{ ...legalH2 }}>6. Your Rights</p>
-      <ul style={legalUl}>
-        <li><strong>Access and correction:</strong> Update your info at any time in account settings.</li>
-        <li><strong>Deletion:</strong> Delete your account and all associated data at any time. Deletion is permanent and irreversible.</li>
-        <li><strong>Data portability:</strong> Request an export by contacting privacy@aiden.care.</li>
-      </ul>
-      <p style={{ ...legalH2 }}>7. Data Retention</p>
-      <p style={legalP}>We retain your data while your account is active. Deleted accounts are purged within 30 days.</p>
-      <p style={{ ...legalH2 }}>8. Children's Privacy</p>
-      <p style={legalP}>Aiden is not intended for anyone under 13. We do not knowingly collect data from children.</p>
-      <p style={{ ...legalH2 }}>9. Contact</p>
-      <p style={legalP}>Questions? Contact <strong>Aiden Caregiving, LLC</strong> at <strong>privacy@aiden.care</strong></p>
-    </>
-  );
-}
-
-function TermsContent() {
-  return (
-    <>
-      <p style={{ fontSize:12, color:C.mutedLight, fontFamily:sans, marginBottom:20 }}>Effective date: July 5, 2026</p>
-      <p style={legalP}>By creating an account or using Aiden, you agree to these Terms of Service. Please read them carefully.</p>
-      <p style={{ ...legalH2 }}>1. About Aiden</p>
-      <p style={legalP}>Aiden is a caregiving organisation and coordination platform operated by Aiden Caregiving, LLC ("we," "our," or "us"). It is not a medical provider, health plan, financial advisor, or legal services firm. Nothing in Aiden constitutes medical, legal, or financial advice.</p>
-      <p style={{ ...legalH2 }}>2. Eligibility</p>
-      <p style={legalP}>You must be at least 18 years old to use Aiden. By using the service you confirm you have the legal capacity to enter into these Terms.</p>
-      <p style={{ ...legalH2 }}>3. Your Account</p>
-      <p style={legalP}>You are responsible for maintaining the confidentiality of your login credentials and all activity under your account. Notify us immediately of any unauthorised access at support@aiden.care.</p>
-      <p style={{ ...legalH2 }}>4. Information You Enter</p>
-      <p style={legalP}>You retain ownership of all data you enter into Aiden. By entering it, you grant us a limited licence to store and process it solely to provide the service. You are responsible for the accuracy of the information you enter.</p>
-      <p style={{ ...legalH2 }}>5. Permitted Use</p>
-      <p style={legalP}>You may use Aiden only for lawful caregiving coordination. You agree not to attempt to access other users' data, reverse-engineer the platform, introduce malware, or use automated scraping tools.</p>
-      <p style={{ ...legalH2 }}>6. Ask Aiden AI Assistant</p>
-      <p style={legalP}>Ask Aiden provides general information to support caregiving decisions — it is not a substitute for professional advice. AI responses may be inaccurate or incomplete. Never delay seeking emergency medical care based on an AI response.</p>
-      <p style={{ ...legalH2 }}>7. Subscriptions</p>
-      <p style={legalP}>Aiden offers a free tier and optional paid plans. Paid subscriptions are billed monthly or annually and are non-refundable except as required by law. You may cancel at any time from account settings.</p>
-      <p style={{ ...legalH2 }}>8. Intellectual Property</p>
-      <p style={legalP}>Aiden and all its content — design, logo, software, and written content — are owned by us. You may not copy, modify, or distribute our content without written consent.</p>
-      <p style={{ ...legalH2 }}>9. Disclaimers</p>
-      <p style={legalP}>Aiden is provided "as is" without warranties of any kind. We do not warrant that the service will be uninterrupted or error-free.</p>
-      <p style={{ ...legalH2 }}>10. Limitation of Liability</p>
-      <p style={legalP}>To the extent permitted by law, Aiden Caregiving, LLC shall not be liable for indirect, incidental, or consequential damages. Our total liability shall not exceed the greater of the amount you paid us in the past 12 months or $50.</p>
-      <p style={{ ...legalH2 }}>11. Termination</p>
-      <p style={legalP}>You may delete your account at any time. We may suspend access if we believe you have violated these Terms.</p>
-      <p style={{ ...legalH2 }}>12. Governing Law</p>
-      <p style={legalP}>These Terms are governed by the laws of the State of California. Disputes are resolved by binding arbitration under AAA rules in San Francisco, CA.</p>
-      <p style={{ ...legalH2 }}>13. Contact</p>
-      <p style={legalP}>Questions? Contact <strong>Aiden Caregiving, LLC</strong> at <strong>legal@aiden.care</strong></p>
-    </>
-  );
-}
 
 // ─── NOTIFICATION TOGGLE ──────────────────────────────────────────────────────
 
-function NotifToggle({ on, onChange }) {
+function NotifToggle({ label, on, onChange }) {
   return (
     <button
+      role="switch" aria-checked={on} aria-label={label}
       onClick={() => onChange(!on)}
       style={{
         width: 44, height: 26, borderRadius: 13, border: 'none', cursor: 'pointer', flexShrink: 0,
@@ -581,7 +488,7 @@ async function refreshEpicToken(refreshToken) {
 }
 
 async function fetchEpicAppointments(accessToken, patientId) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayStr();
   const url   = `${EPIC_FHIR_R4}/Appointment?patient=${patientId}&date=ge${today}&_count=100`;
   const resp  = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/fhir+json' } });
   if (!resp.ok) throw new Error(`Epic FHIR error ${resp.status}`);
@@ -596,7 +503,7 @@ function epicAppointmentToAiden(resource) {
     || (practitioner?.actor?.display ? `With ${practitioner.actor.display}` : 'Epic Appointment');
   return {
     title,
-    date:    start ? start.toISOString().slice(0, 10) : '',
+    date:    start ? isoDate(start) : '',
     time:    start ? start.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '',
     notes: '', recipientId: '', source: 'epic_fhir', epicId: resource.id || '',
   };
@@ -637,8 +544,7 @@ function AccountPage({ user, orgInfo, orgRole, notifPrefs, onSaveNotifPrefs, onC
       setDeleting(false);
     }
   }
-  const [showPrivacy, setShowPrivacy] = useState(false);
-  const [showTerms, setShowTerms]     = useState(false);
+  const [legalDoc, setLegalDoc] = useState(null); // 'terms' | 'privacy'
 
   // Connections state
   const [connStatus, setConnStatus]       = useState({});
@@ -827,23 +733,18 @@ function AccountPage({ user, orgInfo, orgRole, notifPrefs, onSaveNotifPrefs, onC
     setEpicSyncing(p => ({ ...p, [key]: false }));
   }
 
-  // Notifications state
-  const defaultPrefs = {
-    role: 'caretaker',
-    phone: '',
-    appointments: { inApp: true, push: false, email: true },
-    medications:  { inApp: true, push: false, email: false },
-  };
-  const [np, setNp]               = useState({ ...defaultPrefs, ...(notifPrefs || {}) });
-  const [pushStatus, setPushStatus] = useState('idle');
+  const [np, setNp]               = useState(notifPrefs); // { email, sms, phone }
   const [notifSaved, setNotifSaved] = useState(false);
+  const [notifError, setNotifError] = useState(false);
 
   const initial     = (user?.displayName?.[0] || user?.email?.[0] || '?').toUpperCase();
   const displayName = user?.displayName || user?.email?.split('@')[0] || 'Account';
 
   const [nameTried, setNameTried] = useState(false);
   const nameErr = requiredError(nameBuf, 'Full name', nameTried);
-  const { errors: npErrors, check: checkNp } = useFieldErrors(sub => ({ phone: phoneError(np.phone, sub) }));
+  const { errors: npErrors, check: checkNp } = useFieldErrors(sub => ({
+    phone: firstError(np.sms ? requiredError(np.phone, 'Mobile number', sub) : '', phoneError(np.phone, sub)),
+  }));
 
   async function saveName() {
     setNameTried(true);
@@ -865,43 +766,14 @@ function AccountPage({ user, orgInfo, orgRole, notifPrefs, onSaveNotifPrefs, onC
     catch { setError('Could not send reset email.'); }
   }
 
-  function setChannel(type, channel, val) {
-    setNp(prev => ({ ...prev, [type]: { ...prev[type], [channel]: val } }));
-  }
-
-  async function handlePushToggle(type, val) {
-    if (!val) { setChannel(type, 'push', false); return; }
-    setPushStatus('requesting');
-    try {
-      const { requestPushPermission, registerPushToken } = await import('./pushNotifications.js');
-      const granted = await requestPushPermission();
-      if (!granted) { setPushStatus('denied'); return; }
-      setPushStatus('granted');
-      const token = await registerPushToken();
-      setChannel(type, 'push', true);
-      if (token && user) {
-        try { await updateDoc(doc(db, 'users', user.uid), { [`pushTokens.${token}`]: true }); } catch {}
-      }
-    } catch { setPushStatus('idle'); }
-  }
-
   async function saveNotifPrefs() {
     if (!checkNp()) return;
-    await onSaveNotifPrefs?.(np);
+    const ok = await onSaveNotifPrefs(np);
+    setNotifError(!ok);
+    if (!ok) return;
     setNotifSaved(true);
     setTimeout(() => setNotifSaved(false), 2000);
   }
-
-  const NOTIF_TYPES = [
-    { key: 'appointments', label: 'Appointment reminders', icon: '📅' },
-    { key: 'medications',  label: 'Medication reminders',  icon: '💊' },
-  ];
-
-  const CHANNELS = [
-    { key: 'inApp', label: 'In-app', icon: '🔔', desc: 'Alert bell & badges inside the app' },
-    { key: 'push',  label: 'Push',   icon: '📲', desc: 'Native push notifications on your device' },
-    { key: 'email', label: 'Email',  icon: '✉️',  desc: 'Reminders to your email address' },
-  ];
 
   const fieldLabel = { fontSize:12, fontWeight:700, color:C.mutedLight, marginBottom:3, fontFamily:sans };
 
@@ -977,14 +849,6 @@ function AccountPage({ user, orgInfo, orgRole, notifPrefs, onSaveNotifPrefs, onC
               <p style={fieldLabel}>Email</p>
               <p style={{ fontSize:15, color:C.text, fontFamily:sans }}>{user?.email}</p>
             </div>
-            {/* Phone */}
-            <div style={{ padding:0, }}>
-              <p style={fieldLabel}>Phone Number <span style={{ fontWeight:400, textTransform:'none', letterSpacing:0 }}>(optional)</span></p>
-              <input type="tel" value={np.phone || ''} onChange={e => setNp(p => ({ ...p, phone: e.target.value }))}
-                placeholder="+1 (555) 000-0000"
-                style={{ width:'100%', background:'transparent', border:'none', padding:0, fontSize:15, fontFamily:sans, color:C.text, outline:'none', marginTop:2 }}/>
-              <FieldError msg={npErrors.phone} />
-            </div>
             {/* Password */}
             <div style={{ padding:0 }}>
               <p style={fieldLabel}>Password</p>
@@ -1014,6 +878,10 @@ function AccountPage({ user, orgInfo, orgRole, notifPrefs, onSaveNotifPrefs, onC
               </div>
             </div>
           )}
+
+          <div style={{ borderRadius:16, border:`1px solid ${C.border}`, padding:16, marginBottom:20 }}>
+            <AiSetting uid={user.uid} />
+          </div>
 
           {/* Sign out */}
           <button onClick={onSignOut} style={{ width:'100%', background:C.roseLight, color:C.roseDark, border:'none', borderRadius:14, padding:'13px 0', fontSize:15, fontWeight:700, fontFamily:sans, cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', gap:8, marginBottom:20 }}>
@@ -1049,8 +917,8 @@ function AccountPage({ user, orgInfo, orgRole, notifPrefs, onSaveNotifPrefs, onC
           </div>
 
           <div style={{ display:'flex', justifyContent:'center', gap:24 }}>
-            <button onClick={() => setShowPrivacy(true)} style={{ background:'none', border:'none', color:C.mutedLight, fontSize:13, fontFamily:sans, cursor:'pointer', padding:0 }}>Privacy Policy</button>
-            <button onClick={() => setShowTerms(true)}   style={{ background:'none', border:'none', color:C.mutedLight, fontSize:13, fontFamily:sans, cursor:'pointer', padding:0 }}>Terms of Service</button>
+            <button onClick={() => setLegalDoc('privacy')} style={{ background:'none', border:'none', color:C.mutedLight, fontSize:13, fontFamily:sans, cursor:'pointer', padding:0 }}>Privacy Policy</button>
+            <button onClick={() => setLegalDoc('terms')}   style={{ background:'none', border:'none', color:C.mutedLight, fontSize:13, fontFamily:sans, cursor:'pointer', padding:0 }}>Terms of Service</button>
           </div>
 
         </>)}
@@ -1058,64 +926,38 @@ function AccountPage({ user, orgInfo, orgRole, notifPrefs, onSaveNotifPrefs, onC
         {/* ── NOTIFICATIONS ────────────────────────────────────────────────── */}
         {subTab === 'notifications' && (<>
 
-          {/* Role */}
-          <p style={{ fontSize:14, fontWeight:700, color:C.mutedLight, fontFamily:sans, marginBottom:8 }}>My role</p>
-          <div style={{ display:'flex', gap:8, marginBottom:20 }}>
-            {[
-              { value:'caretaker', label:'💊 Caretaker', desc:'Actionable reminders' },
-              { value:'observer',  label:'👁 Observer',  desc:'Informational updates' },
-            ].map(r => {
-              const active = np.role === r.value;
-              return (
-                <button key={r.value} onClick={() => setNp(p => ({ ...p, role: r.value }))} style={{ flex:1, background:active?C.roseLight:'white', border:`2px solid ${active?C.rose:C.border}`, borderRadius:14, padding:'10px 8px', cursor:'pointer', textAlign:'center' }}>
-                  <p style={{ fontSize:14, fontWeight:700, color:active?C.roseDark:C.text, fontFamily:sans }}>{r.label}</p>
-                  <p style={{ fontSize:12, color:C.muted, fontFamily:sans, marginTop:2 }}>{r.desc}</p>
-                </button>
-              );
-            })}
+          <h2 style={{ fontSize:16, fontWeight:700, color:C.text, fontFamily:sans, marginBottom:4 }}>Appointment reminders</h2>
+          <p style={{ fontSize:15, color:C.muted, fontFamily:sans, lineHeight:1.5, marginBottom:20 }}>
+            Sent a week before and the day before. To keep things private, they only say that you have an appointment.
+          </p>
+
+          <div style={{ display:'flex', flexDirection:'column', gap:20, marginBottom:24 }}>
+            <div style={{ display:'flex', alignItems:'center', gap:12 }}>
+              <div style={{ flex:1, minWidth:0 }}>
+                <p style={{ fontSize:16, fontWeight:600, color:C.text, fontFamily:sans }}>Email</p>
+                <p style={{ fontSize:14, color:C.muted, fontFamily:sans, marginTop:2, overflowWrap:'anywhere' }}>To {user?.email}</p>
+              </div>
+              <NotifToggle label="Email reminders" on={np.email} onChange={email => setNp(p => ({ ...p, email }))} />
+            </div>
+            <div style={{ display:'flex', alignItems:'center', gap:12 }}>
+              <div style={{ flex:1, minWidth:0 }}>
+                <p style={{ fontSize:16, fontWeight:600, color:C.text, fontFamily:sans }}>Text message</p>
+                <p style={{ fontSize:14, color:C.muted, fontFamily:sans, marginTop:2 }}>Message and data rates may apply</p>
+              </div>
+              <NotifToggle label="Text message reminders" on={np.sms} onChange={sms => setNp(p => ({ ...p, sms }))} />
+            </div>
+            {np.sms && (
+              <div>
+                <label htmlFor="reminder-phone" style={{ display:'block', fontSize:14, fontWeight:600, color:C.text, fontFamily:sans, marginBottom:6 }}>Mobile number</label>
+                <input id="reminder-phone" type="tel" autoComplete="tel" value={np.phone} onChange={e => setNp(p => ({ ...p, phone: e.target.value }))} placeholder="(555) 200-1000"
+                  style={{ width:'100%', boxSizing:'border-box', minHeight:48, background:'#f7f5f2', border:`1px solid ${npErrors.phone ? ERROR_RED : C.border}`, borderRadius:12, padding:'11px 14px', fontSize:16, fontFamily:sans, color:C.text }} />
+                <FieldError msg={npErrors.phone} />
+              </div>
+            )}
           </div>
 
-          {pushStatus === 'denied' && (
-            <div style={{ background:'#fff8f0', border:`1px solid ${C.peach}`, borderRadius:12, padding:16, marginBottom:14, fontSize:13, color:C.text, fontFamily:sans, lineHeight:1.5 }}>
-              Push notifications are blocked. Enable them in your device or browser settings, then try again.
-            </div>
-          )}
-
-          {NOTIF_TYPES.map(type => (
-            <div key={type.key} style={{ marginBottom:16 }}>
-              <p style={{ fontSize:13, fontWeight:700, color:C.muted, fontFamily:sans, marginBottom:8 }}>{type.icon} {type.label}</p>
-              <div style={{ borderRadius:14, border:`1px solid ${C.border}`, overflow:'hidden', padding:16, display:'flex', flexDirection:'column', gap:8 }}>
-                {CHANNELS.map((ch, i) => {
-                  const isOn   = np[type.key]?.[ch.key] ?? false;
-                  const isLast = i === CHANNELS.length - 1;
-                  return (
-                    <div key={ch.key} style={{ display:'flex', alignItems:'center', gap:12, padding:0, }}>
-                      <span style={{ fontSize:16, flexShrink:0 }}>{ch.icon}</span>
-                      <div style={{ flex:1, minWidth:0 }}>
-                        <p style={{ fontSize:15, fontWeight:600, color:C.text, fontFamily:sans }}>{ch.label}</p>
-                        <p style={{ fontSize:12, color:C.muted, fontFamily:sans, marginTop:1 }}>{ch.desc}</p>
-                      </div>
-                      <NotifToggle
-                        on={isOn}
-                        onChange={val => ch.key === 'push' ? handlePushToggle(type.key, val) : setChannel(type.key, ch.key, val)}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-
-          {(np.appointments?.email || np.medications?.email) && (
-            <p style={{ fontSize:13, color:C.muted, fontFamily:sans, marginBottom:16, lineHeight:1.5 }}>
-              Email reminders go to <strong style={{ color:C.text }}>{user?.email}</strong>
-            </p>
-          )}
-
-          {npErrors.phone && <FieldError msg="Fix the phone number on the Profile tab before saving." style={{ marginBottom:8 }} />}
-          <button onClick={saveNotifPrefs} style={{ width:'100%', background:`linear-gradient(135deg,${C.rose},${C.roseDark})`, color:'white', border:'none', borderRadius:14, padding:'13px 0', fontSize:15, fontWeight:700, fontFamily:sans, cursor:'pointer' }}>
-            {notifSaved ? '✓ Saved' : 'Save preferences'}
-          </button>
+          {notifError && <p role="alert" style={{ fontSize:14, color:ERROR_RED, fontFamily:sans, marginBottom:12 }}>Your choices weren't saved. Check your connection and try again.</p>}
+          <button onClick={saveNotifPrefs} style={primary}>{notifSaved ? '✓ Saved' : 'Save'}</button>
 
         </>)}
 
@@ -1251,7 +1093,7 @@ function AccountPage({ user, orgInfo, orgRole, notifPrefs, onSaveNotifPrefs, onC
           </div>
 
           {/* ── Epic Health Records card ── */}
-          <div style={{ borderRadius:16, border:`1px solid ${C.border}`, overflow:'hidden', marginBottom:16, background:'white' }}>
+          {(SHOW_EPIC || epicAccounts.length > 0) && <div style={{ borderRadius:16, border:`1px solid ${C.border}`, overflow:'hidden', marginBottom:16, background:'white' }}>
             <div style={{ padding:16, display:'flex', alignItems:'center', gap:12 }}>
               <div style={{ width:40, height:40, borderRadius:12, background:'linear-gradient(135deg,#2a6496,#1a4a7a)', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0, fontSize:20 }}>
                 🏥
@@ -1300,122 +1142,18 @@ function AccountPage({ user, orgInfo, orgRole, notifPrefs, onSaveNotifPrefs, onC
                   </div>
                 </div>
               ))}
-              <button onClick={handleConnectEpic}
+              {SHOW_EPIC && <button onClick={handleConnectEpic}
                 style={{ width:'100%', background: epicAccounts.length ? 'white' : 'linear-gradient(135deg,#2a6496,#1a4a7a)', color: epicAccounts.length ? '#444' : 'white', border: epicAccounts.length ? `1px solid ${C.border}` : 'none', borderRadius:10, padding:'10px 0', fontSize:14, fontWeight:700, fontFamily:sans, cursor:'pointer', marginTop: epicAccounts.length ? 4 : 0 }}>
                 {epicAccounts.length ? 'Add another Epic account' : 'Connect with Epic MyChart'}
-              </button>
+              </button>}
             </div>
-          </div>
+          </div>}
 
-          <p style={{ fontSize:12, color:C.mutedLight, fontFamily:sans, textAlign:'center', lineHeight:1.6 }}>
-            More connections — pharmacy refills, Medicare data, and more — coming soon.
-          </p>
         </>)}
       </div>
 
-      {showPrivacy && <LegalDocSheet title="Privacy Policy"   onClose={() => setShowPrivacy(false)}><PrivacyPolicyContent /></LegalDocSheet>}
-      {showTerms   && <LegalDocSheet title="Terms of Service" onClose={() => setShowTerms(false)}><TermsContent /></LegalDocSheet>}
+      {legalDoc && <LegalDoc which={legalDoc} onClose={() => setLegalDoc(null)} />}
       </>)}
-    </div>
-  );
-}
-
-// ─── NOTIFICATION SETTINGS SHEET ──────────────────────────────────────────────
-
-function NotificationSettingsSheet({ role, phone, reminderMethods, onSave, onClose }) {
-  const [selRole, setSelRole]       = useState(role);
-  const [selPhone, setSelPhone]     = useState(phone || '');
-  const [selMethods, setSelMethods] = useState(reminderMethods?.length ? reminderMethods : ['email']);
-
-  function toggleMethod(m) {
-    setSelMethods(prev =>
-      prev.includes(m)
-        ? prev.length > 1 ? prev.filter(x => x !== m) : prev // keep at least one
-        : [...prev, m]
-    );
-  }
-
-  const roles = [
-    { value: 'caretaker', icon: '💊', label: 'Caretaker', detail: 'Actionable reminders — prompted to give medications and prepare for upcoming visits.' },
-    { value: 'observer',  icon: '👁',  label: 'Observer',  detail: 'Informational updates — know what\'s scheduled without action items.' },
-  ];
-
-  const methods = [
-    { value: 'email', icon: '✉️', label: 'Email' },
-    { value: 'sms',   icon: '💬', label: 'Text message' },
-  ];
-
-  const smsSelected = selMethods.includes('sms');
-  const { errors: phoneErrors, check: checkPhone } = useFieldErrors(sub => ({
-    phone: smsSelected ? firstError(requiredError(selPhone, 'Mobile number', sub), phoneError(selPhone, sub)) : '',
-  }));
-
-  return (
-    <div style={{ position:"fixed", inset:0, zIndex:300, display:"flex", flexDirection:"column", justifyContent:"flex-end" }}>
-      <div style={{ position:"absolute", inset:0, background:"rgba(38,32,26,0.45)" }} onClick={onClose}/>
-      <div style={{ position:"relative", background:"#ffffff", borderRadius:"22px 22px 0 0", padding:"24px 20px 0", zIndex:1, maxHeight:"90vh", overflowY:"auto" }}>
-
-        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:20 }}>
-          <h3 style={{ fontSize:18, fontWeight:600, fontFamily:serif, color:C.text }}>Notification settings</h3>
-          <button onClick={onClose} style={{ background:"none", border:"none", cursor:"pointer", padding:4 }}><X size={18} color={C.muted}/></button>
-        </div>
-
-        {/* Role */}
-        <p style={{ fontSize:14, fontWeight:700, color:C.mutedLight, fontFamily:sans, marginBottom:10 }}>My role</p>
-        <div style={{ display:"flex", flexDirection:"column", gap:8, marginBottom:24 }}>
-          {roles.map(r => {
-            const active = selRole === r.value;
-            return (
-              <button key={r.value} onClick={() => setSelRole(r.value)} style={{ background:active?C.roseLight:C.bg, border:`2px solid ${active?C.rose:C.border}`, borderRadius:16, padding:"12px 14px", textAlign:"left", cursor:"pointer" }}>
-                <div style={{ display:"flex", alignItems:"center", gap:10, marginBottom:3 }}>
-                  <span style={{ fontSize:18 }}>{r.icon}</span>
-                  <span style={{ fontSize:15, fontWeight:700, color:active?C.roseDark:C.text, fontFamily:serif }}>{r.label}</span>
-                  {active && <span style={{ marginLeft:"auto", width:18, height:18, borderRadius:"50%", background:C.rose, display:"flex", alignItems:"center", justifyContent:"center" }}><Check size={11} color="white"/></span>}
-                </div>
-                <p style={{ fontSize:13, color:C.muted, fontFamily:sans, lineHeight:1.5, margin:"0 0 0 28px" }}>{r.detail}</p>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Delivery methods */}
-        <p style={{ fontSize:14, fontWeight:700, color:C.mutedLight, fontFamily:sans, marginBottom:10 }}>Deliver reminders via</p>
-        <div style={{ display:"flex", gap:10, marginBottom: smsSelected ? 14 : 24 }}>
-          {methods.map(m => {
-            const active = selMethods.includes(m.value);
-            return (
-              <button key={m.value} onClick={() => toggleMethod(m.value)} style={{ flex:1, display:"flex", alignItems:"center", justifyContent:"center", gap:8, padding:"12px 0", borderRadius:14, border:`2px solid ${active?C.rose:C.border}`, background:active?C.roseLight:"white", cursor:"pointer" }}>
-                <span style={{ fontSize:18 }}>{m.icon}</span>
-                <span style={{ fontSize:14, fontWeight:700, color:active?C.roseDark:C.muted, fontFamily:sans }}>{m.label}</span>
-                {active && <Check size={13} color={C.rose}/>}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Phone number — shown when SMS selected */}
-        {smsSelected && (
-          <div style={{ marginBottom:24 }}>
-            <p style={{ fontSize:14, fontWeight:700, color:C.mutedLight, fontFamily:sans, marginBottom:8 }}>Your mobile number</p>
-            <input
-              type="tel"
-              value={selPhone}
-              onChange={e => setSelPhone(e.target.value)}
-              placeholder="+1 (555) 000-0000"
-              style={{ width:"100%", background:"#f7f5f2", border:`1px solid ${phoneErrors.phone ? ERROR_RED : C.border}`, borderRadius:12, padding:"12px 14px", fontSize:15, fontFamily:sans, color:C.text, outline:"none", boxSizing:"border-box" }}
-            />
-            <FieldError msg={phoneErrors.phone} />
-            <p style={{ fontSize:12, color:C.mutedLight, fontFamily:sans, marginTop:6, lineHeight:1.5 }}>Used only for appointment and medication reminders. Standard messaging rates may apply.</p>
-          </div>
-        )}
-
-        <SheetFooter><button
-          onClick={() => { if (!checkPhone()) return; onSave({ role: selRole, phone: selPhone, methods: selMethods }); onClose(); }}
-          style={{ width:"100%", background:`linear-gradient(135deg,${C.rose},${C.roseDark})`, color:"white", border:"none", borderRadius:14, padding:"14px 0", fontSize:15, fontWeight:700, fontFamily:sans, cursor:"pointer" }}
-        >
-          Save
-        </button></SheetFooter>
-      </div>
     </div>
   );
 }
@@ -2003,7 +1741,7 @@ function TodayMedsView({ medications, recipients, medLog, syncState, userId, sha
 
 // `people` is the care recipient list. Personal accounts get it here, because Home
 // and Care are one page for them. Business accounts keep the two apart.
-function HomeTab({ people = null, isBusiness, user, recipients, doctors, appointments, logistics, medications, medLog, syncState, onGoToMeds, onSelect, onGoToList, onShowAddEvent, notificationRole, reminderMethods, onOpenSettings, onUpdateAppt, onDeleteAppt }) {
+function HomeTab({ people = null, isBusiness, user, recipients, doctors, appointments, logistics, medications, medLog, syncState, onGoToMeds, onSelect, onGoToList, onShowAddEvent, onUpdateAppt, onDeleteAppt }) {
   const pending = logistics.filter(l => !l.completed).length;
 
   // Parse appointment date+time to ms using local time
@@ -2500,7 +2238,7 @@ const CHANGE_TYPES = [
 ];
 
 function MobileCareChangeSheet({ recipientId, onClose, onAdd }) {
-  const today = new Date().toISOString().split('T')[0];
+  const today = todayStr();
   const [type, setType]       = useState('health');
   const [title, setTitle]     = useState('');
   const [details, setDetails] = useState('');
@@ -2647,8 +2385,6 @@ function RecipientProfile({ r, canEdit = true, onBack, onUpdate, onDelete, recip
   const [data, setData] = useState({ conditions: [], importantNumbers: [], ...r });
   const [editSection, setEditSection] = useState(null);
   const [buf, setBuf] = useState({});
-  const [scheduleSheet, setScheduleSheet] = useState(null); // { medName } | null
-  const [schedBuf, setSchedBuf] = useState({ times: [''], enabled: true });
   const [markGivenId, setMarkGivenId] = useState(null);
   const [markGivenNote, setMarkGivenNote] = useState('');
   const [justMarked, setJustMarked] = useState({});
@@ -2823,6 +2559,7 @@ function RecipientProfile({ r, canEdit = true, onBack, onUpdate, onDelete, recip
   }
 
   async function generateGuidance() {
+    if (!(await aiAllowed())) return;
     setGuidanceLoading(true);
     setGuidanceError('');
     const age = calcAge(data.birthdate) ?? data.age;
@@ -2896,21 +2633,24 @@ function RecipientProfile({ r, canEdit = true, onBack, onUpdate, onDelete, recip
           onSave={updated => { save({ insurancePlans: updated.insurancePlans }); }}
         />
       )}
+      {confirmDelete && (
+        <Sheet title={`Remove ${data.nickname || data.name.split(" ")[0]}?`} onClose={() => setConfirmDelete(false)}>
+          <p style={{ ...body, fontSize: 16, color: C.text }}>
+            This permanently deletes everything in Aiden about {data.name}: appointments, medications, insurance, documents and history. Care team members who also look after someone else stay.{orgId ? ' So do handoff notes, to-dos and staff chats, which are your work records.' : ''} It can't be undone.
+          </p>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 20 }}>
+            <button onClick={() => { onDelete(data.id); onBack(); }} style={primary}>Delete permanently</button>
+            <button onClick={() => setConfirmDelete(false)} style={secondary}>Cancel</button>
+          </div>
+        </Sheet>
+      )}
       <div style={{ background: C.bg, padding: "8px 16px 0" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <BackBtn onBack={onBack} />
           {onDelete && (
-            confirmDelete ? (
-              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                <span style={{ fontSize: 12, color: C.coral, fontFamily: sans, fontWeight: 600 }}>Remove {data.nickname || data.name.split(" ")[0]}?</span>
-                <button onClick={() => { onDelete(data.id); onBack(); }} style={{ background: C.coral, color: "white", border: "none", borderRadius: 10, padding: "5px 12px", fontSize: 12, fontWeight: 700, fontFamily: sans, cursor: "pointer" }}>Remove</button>
-                <button onClick={() => setConfirmDelete(false)} style={{ background: "none", border: "none", color: C.muted, fontSize: 12, fontFamily: sans, cursor: "pointer" }}>Cancel</button>
-              </div>
-            ) : (
-              <button onClick={() => setConfirmDelete(true)} style={{ background: "rgba(255,255,255,0.5)", border: "none", borderRadius: 10, padding: "5px 10px", display: "flex", alignItems: "center", gap: 4, color: C.coral, fontSize: 12, fontWeight: 600, fontFamily: sans, cursor: "pointer" }}>
+            <button onClick={() => setConfirmDelete(true)} style={{ background: "rgba(255,255,255,0.5)", border: "none", borderRadius: 10, padding: "5px 10px", display: "flex", alignItems: "center", gap: 4, color: C.coral, fontSize: 12, fontWeight: 600, fontFamily: sans, cursor: "pointer" }}>
                 <Trash2 size={12} /> Remove
               </button>
-            )
           )}
         </div>
 
@@ -3275,78 +3015,6 @@ function RecipientProfile({ r, canEdit = true, onBack, onUpdate, onDelete, recip
                 onDelete={async () => { await onDeleteMed?.(medSheet.id); setMedSheet(null); }}
                 onClose={() => setMedSheet(null)}
               />
-            )}
-
-            {/* Medication schedule sheet */}
-            {scheduleSheet && (
-              <div style={{ position: "fixed", inset: 0, zIndex: 200, display: "flex", flexDirection: "column", justifyContent: "flex-end" }}>
-                <div style={{ position: "absolute", inset: 0, background: "rgba(38,32,26,0.45)" }} onClick={() => setScheduleSheet(null)} />
-                <div style={{ position: "relative", background: C.card, borderRadius: "22px 22px 0 0", padding: "24px 20px 0", zIndex: 1, maxHeight: "90vh", overflowY: "auto" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                    <h3 style={{ fontSize: 18, fontWeight: 600, fontFamily: serif, color: C.text }}>Reminder for {scheduleSheet.medName}</h3>
-                    <button onClick={() => setScheduleSheet(null)} style={{ background: "none", border: "none", cursor: "pointer", padding: 4 }}><X size={18} color={C.muted} /></button>
-                  </div>
-                  <p style={{ fontSize: 13, color: C.muted, fontFamily: sans, marginBottom: 20 }}>
-                    The reminder agent will email you each morning when this medication is due.
-                  </p>
-
-                  <p style={{ fontSize: 14, fontWeight: 700, color: C.mutedLight, fontFamily: sans, marginBottom: 8 }}>Time(s) of day</p>
-                  {schedBuf.times.map((t, i) => (
-                    <div key={i} style={{ display: "flex", gap: 8, marginBottom: 8, alignItems: "center" }}>
-                      <input
-                        type="time"
-                        value={t}
-                        onChange={e => {
-                          const times = [...schedBuf.times]; times[i] = e.target.value;
-                          setSchedBuf(b => ({ ...b, times }));
-                        }}
-                        style={{ flex: 1, background: "#f7f5f2", border: `1px solid ${C.border}`, borderRadius: 10, padding: "9px 12px", fontSize: 15, fontFamily: sans, color: C.text, outline: "none" }}
-                      />
-                      {schedBuf.times.length > 1 && (
-                        <button onClick={() => setSchedBuf(b => ({ ...b, times: b.times.filter((_, j) => j !== i) }))} style={{ background: "none", border: "none", cursor: "pointer", padding: 4 }}>
-                          <Trash2 size={14} color={C.coral} />
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                  {schedBuf.times.length < 4 && (
-                    <button onClick={() => setSchedBuf(b => ({ ...b, times: [...b.times, ''] }))} style={{ display: "flex", alignItems: "center", gap: 4, background: "none", border: `1px dashed ${C.border}`, borderRadius: 10, padding: "6px 12px", color: C.mutedLight, fontSize: 13, fontFamily: sans, cursor: "pointer", marginBottom: 20 }}>
-                      <Plus size={12} /> Add another time
-                    </button>
-                  )}
-
-                  <SheetFooter padBottom={40}>
-                    <button
-                      onClick={async () => {
-                        const validTimes = schedBuf.times.map(t => {
-                          if (!t) return null;
-                          const [h, m] = t.split(':').map(Number);
-                          const d = new Date(); d.setHours(h, m);
-                          return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true });
-                        }).filter(Boolean);
-                        if (!validTimes.length) return;
-                        await onSaveMedSchedule?.({ recipientId: data.id, medicationName: scheduleSheet.medName, times: validTimes, enabled: true });
-                        setScheduleSheet(null);
-                      }}
-                      style={{ flex: 1, background: `linear-gradient(135deg, ${col}, ${col}cc)`, color: "white", border: "none", borderRadius: 14, padding: "13px 0", fontSize: 15, fontWeight: 600, fontFamily: sans, cursor: "pointer" }}
-                    >
-                      Save reminder
-                    </button>
-                    {medSchedules.find(s => s.recipientId === data.id && s.medicationName === scheduleSheet.medName) && (
-                      <button
-                        onClick={async () => {
-                          const existing = medSchedules.find(s => s.recipientId === data.id && s.medicationName === scheduleSheet.medName);
-                          if (existing) await onDeleteMedSchedule?.(existing.id);
-                          setScheduleSheet(null);
-                        }}
-                        style={{ background: C.roseLight, color: C.coral, border: "none", borderRadius: 14, padding: "13px 16px", fontSize: 15, fontWeight: 600, fontFamily: sans, cursor: "pointer" }}
-                      >
-                        Remove
-                      </button>
-                    )}
-                  </SheetFooter>
-                </div>
-              </div>
             )}
 
             {/* Insurance Plans */}
@@ -3821,7 +3489,7 @@ const EVENT_TYPES = [
 const CAL_DAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
 
 
-function AddEventScreen({ onBack, onSave, recipients, doctors, reminderMethods = ['email'], defaultDate, isBusiness }) {
+function AddEventScreen({ onBack, onSave, recipients, doctors, notifPrefs, defaultDate, isBusiness }) {
   const now = new Date();
   const todayStr = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;
   const [recipientId, setRecipientId] = useState(recipients[0]?.id || "myself");
@@ -4023,7 +3691,9 @@ function AddEventScreen({ onBack, onSave, recipients, doctors, reminderMethods =
             <div>
               <p style={{ fontSize: 15, fontWeight: 600, color: C.text, fontFamily: sans, margin: 0 }}>Receive reminders</p>
               <p style={{ fontSize: 12, color: C.muted, fontFamily: sans, marginTop: 2 }}>
-                via {reminderMethods.includes('email') && reminderMethods.includes('sms') ? 'email & text' : reminderMethods.includes('sms') ? 'text message' : 'email'} · the day before
+                {notifPrefs.email || notifPrefs.sms
+                  ? `By ${[notifPrefs.email && 'email', notifPrefs.sms && 'text'].filter(Boolean).join(' and ')}, a week before and the day before`
+                  : 'Reminders are off in your account settings'}
               </p>
             </div>
             <button
@@ -5765,16 +5435,9 @@ function AccountApp() {
   const scrollRef = useRef(null);
   // Every page shares one scroll area, so start each at its top
   useEffect(() => { scrollRef.current?.scrollTo(0, 0); }, [tab, selRecipient?.id, showTodayMeds, showAddEvent]);
-  const [notificationRole, setNotificationRole]     = useState('caretaker');
-  const [notificationPhone, setNotificationPhone]   = useState('');
-  const [reminderMethods, setReminderMethods]       = useState(['email']);
-  const [notifPrefs, setNotifPrefs] = useState({
-    role: 'caretaker',
-    phone: '',
-    appointments: { inApp: true, push: false, email: true },
-    medications:  { inApp: true, push: false, email: false },
-  });
-  const [showSettings, setShowSettings] = useState(false);
+  const [notifPrefs, setNotifPrefs] = useState({ email: true, sms: false, phone: '' });
+  const [termsDue, setTermsDue] = useState(false);
+  const [legalDoc, setLegalDoc] = useState(null); // 'terms' | 'privacy'
   const [showProfile, setShowProfile]   = useState(false);
   const [chat, setChat] = useState(newChat);
 
@@ -6205,29 +5868,16 @@ function AccountApp() {
       const userDocSnap = await getDoc(doc(db, 'users', uid));
       const userData = userDocSnap.data() || {};
 
-      // Load granular notif prefs (new); fall back to legacy fields
-      if (userData.notifPrefs) {
-        const p = userData.notifPrefs;
-        setNotifPrefs(p);
-        setNotificationRole(p.role || 'caretaker');
-        setNotificationPhone(p.phone || '');
-        const methods = [];
-        if (p.appointments?.email || p.medications?.email) methods.push('email');
-        setReminderMethods(methods.length ? methods : ['email']);
-      } else {
-        const role    = userData.notificationRole || 'caretaker';
-        const phone   = userData.notificationPhone || '';
-        const methods = userData.reminderMethods?.length ? userData.reminderMethods : ['email'];
-        setNotificationRole(role);
-        setNotificationPhone(phone);
-        setReminderMethods(methods);
-        setNotifPrefs({
-          role,
-          phone,
-          appointments: { inApp: true, push: false, email: methods.includes('email') },
-          medications:  { inApp: true, push: false, email: false },
-        });
-      }
+      setTermsDue(needsTerms(userData));
+      // The server and the web app use these fields. The older ones (notifPrefs,
+      // reminderMethods) were only saved here; the server reads them the same way.
+      const older = userData.notifPrefs?.appointments?.email
+        ?? (userData.reminderMethods?.length ? userData.reminderMethods.includes('email') : undefined);
+      setNotifPrefs({
+        email: (userData.notifEmail ?? older) !== false,
+        sms:   userData.notifSms === true,
+        phone: userData.notifPhone || userData.notifPrefs?.phone || userData.notificationPhone || '',
+      });
 
       const [recSnap, apptSnap, logSnap, docSnap, medSchedSnap, resSnap, chgSnap, medsSnap] = await Promise.all([
         getDocs(orgCol(org, 'recipients')),
@@ -6293,19 +5943,21 @@ function AccountApp() {
     } catch (e) { saveFailed('this care recipient', e); return false; }
   }
 
+  // The server removes them and everything recorded about them, including files
   async function deleteRecipient(id) {
     if (!guardWrite()) return;
     const gone = recipients.find(r => r.id === id);
-    const name = gone?.name;
+    const name = gone?.nickname || gone?.name;
     setRecipients(prev => prev.filter(r => r.id !== id));
     if (selRecipient?.id === id) setSelRecipient(null);
-    if (user) {
-      try {
-        await deleteDoc(sharedDocRef('recipients', id));
-        deleteCardPhotos(photoPaths(gone?.insuranceCards));
-        logActivity('deleted', 'recipient', name);
-      } catch (e) { saveFailed('the deletion', e); }
+    try {
+      await httpsCallable(getFunctions(), 'deleteRecipient', { timeout: 300000 })({ recipientId: id, orgId: orgInfo?.id || null });
+      logActivity('deleted', 'recipient', gone?.name);
+    } catch (e) {
+      console.error('deleteRecipient failed:', e?.code, e?.message);
+      notify(`${name || 'This person'} couldn't be fully removed. Please try again.`);
     }
+    loadUserData(user.uid, orgInfo, { quiet: true });
   }
 
   async function updateAppointment(id, updates) {
@@ -6470,35 +6122,13 @@ function AccountApp() {
     }
   }
 
-  async function saveNotificationPrefs({ role, phone, methods }) {
-    setNotificationRole(role);
-    setNotificationPhone(phone);
-    setReminderMethods(methods);
-    if (user) {
-      try {
-        await updateDoc(doc(db, 'users', user.uid), {
-          notificationRole: role,
-          notificationPhone: phone || '',
-          reminderMethods: methods,
-        });
-      } catch (e) { console.error('Error saving notification prefs:', e); }
-    }
-  }
-
-  async function saveNotifPrefs(prefs, pushToken) {
-    setNotifPrefs(prefs);
-    setNotificationRole(prefs.role || 'caretaker');
-    setNotificationPhone(prefs.phone || '');
-    const methods = [];
-    if (prefs.appointments?.email || prefs.medications?.email) methods.push('email');
-    setReminderMethods(methods.length ? methods : []);
-    if (user) {
-      try {
-        const update = { notifPrefs: prefs };
-        if (pushToken) update.pushTokens = { [pushToken]: true };
-        await updateDoc(doc(db, 'users', user.uid), update);
-      } catch (e) { console.error('Error saving notif prefs:', e); }
-    }
+  async function saveNotifPrefs({ email, sms, phone }) {
+    const next = { email, sms, phone: phone.trim() };
+    try {
+      await updateDoc(doc(db, 'users', user.uid), { notifEmail: next.email, notifSms: next.sms, notifPhone: next.phone });
+      setNotifPrefs(next);
+      return true;
+    } catch (e) { console.error('Error saving notification settings:', e?.code); return false; }
   }
 
   async function logMedication(scheduleId, recipientId, medicationName, note = '') {
@@ -6683,13 +6313,21 @@ function AccountApp() {
 
   if (dataLoading || !orgResolved) return <SplashScreen subtitle="Setting up your account…" />;
 
+  if (termsDue) return (
+    <>
+      <style>{`@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Ledger&display=swap');`}</style>
+      <TermsGate uid={user.uid} onAgreed={() => setTermsDue(false)} onSignOut={() => signOut(auth)} onOpen={setLegalDoc} />
+      {legalDoc && <LegalDoc which={legalDoc} onClose={() => setLegalDoc(null)} />}
+    </>
+  );
+
   // ── Render ───────────────────────────────────────────────────────────────────
   const homePage = people => (
-    <HomeTab people={people} isBusiness={!!orgInfo} user={user} recipients={recipients} doctors={doctors} appointments={appointments} logistics={myTodos} medications={medications} medLog={medLog} syncState={doseSync} onGoToMeds={() => setShowTodayMeds(true)} onSelect={r => { setSelRecipient(r); setTab("care"); }} onGoToList={() => setTab("todo")} onShowAddEvent={() => setShowAddEvent(true)} notificationRole={notificationRole} reminderMethods={reminderMethods} onOpenSettings={() => setShowProfile(true)} onUpdateAppt={updateAppointment} onDeleteAppt={deleteAppointment} />
+    <HomeTab people={people} isBusiness={!!orgInfo} user={user} recipients={recipients} doctors={doctors} appointments={appointments} logistics={myTodos} medications={medications} medLog={medLog} syncState={doseSync} onGoToMeds={() => setShowTodayMeds(true)} onSelect={r => { setSelRecipient(r); setTab("care"); }} onGoToList={() => setTab("todo")} onShowAddEvent={() => setShowAddEvent(true)} onUpdateAppt={updateAppointment} onDeleteAppt={deleteAppointment} />
   );
 
   function renderContent() {
-    if (showAddEvent) return <AddEventScreen onBack={() => { setShowAddEvent(false); setAddEventDefaultDate(null); }} onSave={handleAddAppointments} recipients={recipients} doctors={doctors} reminderMethods={reminderMethods} defaultDate={addEventDefaultDate} isBusiness={!!orgInfo} />;
+    if (showAddEvent) return <AddEventScreen onBack={() => { setShowAddEvent(false); setAddEventDefaultDate(null); }} onSave={handleAddAppointments} recipients={recipients} doctors={doctors} notifPrefs={notifPrefs} defaultDate={addEventDefaultDate} isBusiness={!!orgInfo} />;
 
     // Care tab — recipients list, profiles, and resources (insurance etc.)
     if (tab === "care" || showRecipients) {
@@ -6772,17 +6410,6 @@ function AccountApp() {
         {renderContent()}
       </div>
 
-      {/* Notification role settings sheet */}
-      {showSettings && (
-        <NotificationSettingsSheet
-          role={notificationRole}
-          phone={notificationPhone}
-          reminderMethods={reminderMethods}
-          onSave={saveNotificationPrefs}
-          onClose={() => setShowSettings(false)}
-        />
-      )}
-
       {showProfile && (
         <AccountPage
           user={user}
@@ -6797,6 +6424,9 @@ function AccountApp() {
           onEpicSynced={handleEpicSynced}
         />
       )}
+
+      <AiPermission uid={user.uid} onOpen={setLegalDoc} />
+      {legalDoc && <LegalDoc which={legalDoc} onClose={() => setLegalDoc(null)} />}
 
       {/* Bottom nav — hidden while the new event form is open. The other pop-ups cover it. */}
       {!showAddEvent && (
