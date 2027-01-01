@@ -2100,7 +2100,7 @@ function WhyWeAsk() {
       {open && (
         <div role="status" style={{ position: "absolute", top: "calc(100% + 6px)", left: 0, right: 0, zIndex: 10, background: "#fff", borderRadius: 14, padding: 16, boxShadow: "0 8px 32px rgba(40,30,20,0.22)" }}>
           <p style={{ fontSize: 14, fontWeight: 700, color: C.text, fontFamily: sans, marginBottom: 6 }}>Why does Aiden need this information?</p>
-          <p style={{ fontSize: 14, color: C.muted, fontFamily: sans, lineHeight: 1.5 }}>Aiden never sells this information. It&apos;s used to help identify relevant local help, transportation and other services. It&apos;s also shared with the AI service behind Ask Aiden and care guidance, so the answers fit the person you care for.</p>
+          <p style={{ fontSize: 14, color: C.muted, fontFamily: sans, lineHeight: 1.5 }}>Aiden never sells this information. It&apos;s used to help identify relevant local help, transportation and other services. If you use Ask Aiden or care guidance, only the state is shared with the AI service, so the answers fit where the person you care for lives.</p>
         </div>
       )}
     </div>
@@ -2567,16 +2567,17 @@ function RecipientProfile({ r, onAddEvent, canEdit = true, onBack, onUpdate, onD
     const recipMeds = medications.filter(m => m.recipientId === data.id);
     const facilityLabel = FACILITY_TYPES.find(f => f.value === data.facilityType)?.label;
     const livingSituation = facilityLabel
-      ? `Care setting: ${facilityLabel}${data.address ? ` (${data.address})` : ''}`
-      : data.address
-        ? `Living at home (${data.address})`
-        : 'Living at home';
+      ? `Care setting: ${facilityLabel}`
+      : 'Living at home';
+    // No full name, contact details or address: see functions/aiProfile.js (web repo)
+    const { state } = addressParts(data);
 
     const profile = [
-      `Name: ${data.name}`,
+      `Name: ${data.nickname || data.name.split(' ')[0]}`,
       age               ? `Age: ${age}`                                                                                                  : null,
       data.relationship ? `Relationship to caregiver: ${data.relationship}`                                                              : null,
       livingSituation,
+      state             ? `State: ${state}`                                                                                              : null,
       data.allergies?.length    ? `Allergies: ${data.allergies.join(', ')}`                                                             : null,
       data.conditions?.length   ? `Medical conditions: ${data.conditions.join(', ')}`                                                    : null,
       mobLabels.length          ? `Mobility: ${mobLabels.join(', ')}`                                                                    : null,
@@ -3175,7 +3176,7 @@ function RecipientProfile({ r, onAddEvent, canEdit = true, onBack, onUpdate, onD
             <div style={{ background: "linear-gradient(135deg, #e8d8d4 0%, #d8c8e8 50%, #d4e0f0 100%)", borderRadius: 20, padding: 16, marginBottom: 16, boxShadow: CARD_SHADOW_SM }}>
               <p style={{ fontSize: 15, fontWeight: 600, fontFamily: serif, color: C.text }}>Caring for {data.name}</p>
               <p style={{ fontSize: 13, color: C.muted, marginTop: 4, marginBottom: 14, fontFamily: sans, lineHeight: 1.5 }}>
-                AI-powered guidance drawn from trusted medical, government, and caregiving sources — personalized to {data.nickname || data.name.split(' ')[0]}'s profile.
+                General guidance written by AI from {data.nickname || data.name.split(' ')[0]}'s profile. It can make mistakes, so check anything important with a professional.
               </p>
               <button
                 onClick={generateGuidance}
