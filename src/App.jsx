@@ -12,6 +12,7 @@ import EpicImport, { EpicAccounts, EpicButton, useEpicAccounts } from './EpicImp
 import EmptyState from './EmptyState';
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import HelpCard, { Sheet, primary, secondary, body } from './HelpCard';
+import { NeedHelpCard } from './LocalHelp';
 import InsuranceCards from './InsuranceCards';
 import SectionSelect from './SectionSelect';
 import { cardsForGuidance, plansWithoutCard } from './insuranceCard';
@@ -1522,7 +1523,7 @@ function TodayMedsView({ medications, recipients, medLog, syncState, userId, sha
 
 // `people` is the care recipient list. Personal accounts get it here, because Home
 // and Care are one page for them. Business accounts keep the two apart.
-function HomeTab({ people = null, isBusiness, user, recipients, doctors, appointments, logistics, medications, medLog, syncState, onGoToMeds, onSelect, onGoToList, onShowAddEvent, onUpdateAppt, onDeleteAppt }) {
+function HomeTab({ people = null, isBusiness, user, recipients, doctors, appointments, logistics, medications, medLog, syncState, onGoToMeds, onSelect, onGoToList, onAddCallTodo, onShowAddEvent, onUpdateAppt, onDeleteAppt }) {
   const pending = logistics.filter(l => !l.completed).length;
 
   // Parse appointment date+time to ms using local time
@@ -1625,7 +1626,7 @@ function HomeTab({ people = null, isBusiness, user, recipients, doctors, appoint
       )}
 
       {people}
-      {people && recipients.length > 0 && <HelpCard uid={user.uid} userName={user.displayName || ''} recipients={recipients} appointments={appointments} />}
+      {people && recipients.length > 0 && <HelpCard uid={user.uid} userName={user.displayName || ''} recipients={recipients} appointments={appointments} onAddTodo={onAddCallTodo} />}
 
       {/* Upcoming appointments */}
       {!noOneYet && <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "8px 0" }}>
@@ -4610,7 +4611,7 @@ function MobileFaqItem({ q, a }) {
   );
 }
 
-function ResourcesTab({ resources, onAdd, onUpdate, onDelete, recipients, user, orgId }) {
+function ResourcesTab({ helpCard, resources, onAdd, onUpdate, onDelete, recipients, user, orgId }) {
   const [showAdd, setShowAdd]       = useState(false);
   const [resTab, setResTab]         = useState('links'); // 'links' | 'documents'
   const [editItem, setEditItem]     = useState(null);
@@ -4657,6 +4658,8 @@ function ResourcesTab({ resources, onAdd, onUpdate, onDelete, recipients, user, 
 
       <h2 style={{ fontSize: 24, fontWeight: 600, fontFamily: serif, color: C.text, marginBottom: 4 }}>Resources</h2>
       <p style={{ fontSize: 14, color: C.muted, fontFamily: sans, marginBottom: 14 }}>Guides, helpful links and important documents</p>
+
+      {helpCard}
 
       {/* Links / Documents */}
       <div style={{ display: "flex", background: C.bg, borderRadius: 12, padding: 3, marginBottom: 18 }}>
@@ -5833,11 +5836,13 @@ function AccountApp() {
         const { id: _id, ...data } = item;
         const ref = await addDoc(sharedCol('logistics'), { ...data, ...author(orgInfo) });
         setLogistics(prev => [...prev, { ...item, ...author(orgInfo), id: ref.id }]);
-      } catch (e) { console.error('Error adding logistic:', e); }
+      } catch (e) { console.error('Error adding logistic:', e); return false; }
     } else {
       setLogistics(prev => [...prev, item]);
     }
+    return true;
   }
+  const addCallTodo = item => addLogisticItem({ id: Date.now(), ...item, completed: false, note: '', partnerLink: null }); // from LocalHelp
 
   // ── Care changes CRUD ────────────────────────────────────────────────────────
   async function addCareChange(data) {
@@ -6098,7 +6103,7 @@ function AccountApp() {
 
   // ── Render ───────────────────────────────────────────────────────────────────
   const homePage = people => (
-    <HomeTab people={people} isBusiness={!!orgInfo} user={user} recipients={recipients} doctors={doctors} appointments={appointments} logistics={myTodos} medications={medications} medLog={medLog} syncState={doseSync} onGoToMeds={() => setShowTodayMeds(true)} onSelect={r => { setSelRecipient(r); setTab("care"); }} onGoToList={() => setTab("todo")} onShowAddEvent={() => setShowAddEvent(true)} onUpdateAppt={updateAppointment} onDeleteAppt={deleteAppointment} />
+    <HomeTab people={people} isBusiness={!!orgInfo} user={user} recipients={recipients} doctors={doctors} appointments={appointments} logistics={myTodos} medications={medications} medLog={medLog} syncState={doseSync} onGoToMeds={() => setShowTodayMeds(true)} onSelect={r => { setSelRecipient(r); setTab("care"); }} onGoToList={() => setTab("todo")} onAddCallTodo={addCallTodo} onShowAddEvent={() => setShowAddEvent(true)} onUpdateAppt={updateAppointment} onDeleteAppt={deleteAppointment} />
   );
 
   function renderContent() {
@@ -6116,7 +6121,7 @@ function AccountApp() {
     if (tab === "home") return homePage();
     if (tab === "calendar")  return <CalendarTab isBusiness={!!orgInfo} appointments={appointments} recipients={recipients} doctors={doctors} onShowAddEvent={(date) => { setAddEventDefaultDate(date || null); setShowAddEvent(true); }} onUpdateAppt={updateAppointment} onDeleteAppt={deleteAppointment} />;
     if (tab === "todo")      return <ListTab logistics={myTodos} teamLogistics={isOrgOwner ? logistics.filter(l => l.createdBy !== user.uid) : null} ownerCanSee={!!orgInfo && !isOrgOwner} onUpdateLogistic={updateLogisticItem} onAddLogistic={addLogisticItem} recipients={recipients} user={user} />;
-    if (tab === "resources") return <ResourcesTab resources={resources} onAdd={addResource} onUpdate={updateResource} onDelete={deleteResource} recipients={recipients} user={user} orgId={orgInfo?.id} />;
+    if (tab === "resources") return <ResourcesTab helpCard={orgInfo ? null : <NeedHelpCard recipients={recipients} onAddTodo={addCallTodo} />} resources={resources} onAdd={addResource} onUpdate={updateResource} onDelete={deleteResource} recipients={recipients} user={user} orgId={orgInfo?.id} />;
     if (tab === "chat")      return <ChatTab chat={chat} setChat={setChat} user={user} org={orgInfo} orgRole={orgRole} recipients={recipients} />;
   }
 

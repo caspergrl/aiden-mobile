@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Car, Check, ChevronLeft, ChevronRight, Clock, Copy, HeartHandshake, Mail, MessageSquare, Pill, Trash2, X } from 'lucide-react';
 import { serif, sans } from './theme';
+import { NeedHelpButton } from './LocalHelp';
 import { useFieldErrors, FieldError, ERROR_RED, requiredError } from './validation';
 import {
   MAX_HELPERS, closeRequest, createRequest, fmtDay, helpMessage, openRequests, removeHelper,
@@ -35,7 +36,7 @@ function to24h(t) { // '10:30 AM' → '10:30'
   return m ? `${String((Number(m[1]) % 12) + (m[3].toUpperCase() === 'P' ? 12 : 0)).padStart(2, '0')}:${m[2]}` : '';
 }
 
-export default function HelpCard({ uid, userName = '', recipients, appointments }) {
+export default function HelpCard({ uid, userName = '', recipients, appointments, onAddTodo }) {
   const { requests, helpers, failed } = useHelp(uid);
   const [view, setView] = useState(null); // { name: 'ask' | 'request' | 'helpers', id?, from? }
   const open = openRequests(requests || []);
@@ -45,12 +46,12 @@ export default function HelpCard({ uid, userName = '', recipients, appointments 
   useEffect(() => { if (closed && view?.name === 'request') setView(null); }, [closed, view?.name]);
 
   return (
-    <section aria-label="Help from family and friends" style={{ background: '#fff', borderRadius: 20, padding: 16, boxShadow: '0 0 0 1px #E2E2E2', margin: '16px 0' }}>
+    <section aria-label="Get help" style={{ background: '#fff', borderRadius: 20, padding: 16, boxShadow: '0 0 0 1px #E2E2E2', margin: '16px 0' }}>
       <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
         <HeartHandshake size={24} color={ROSE} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
         <div style={{ flex: 1, minWidth: 0 }}>
           <h2 style={{ fontFamily: serif, fontSize: 20, fontWeight: 400, color: '#2B2528', lineHeight: 1.3 }}>Need a hand?</h2>
-          <p style={{ ...body, marginTop: 2 }}>Ask a relative or friend for a ride or a refill pickup. They don't need an account.</p>
+          <p style={{ ...body, marginTop: 2 }}>Find home health care, a break or a volunteer near you, or ask someone you know.</p>
         </div>
       </div>
 
@@ -73,7 +74,8 @@ export default function HelpCard({ uid, userName = '', recipients, appointments 
       )}
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 16 }}>
-        <button onClick={() => setView({ name: 'ask' })} style={{ ...primary, width: 'auto', flex: '1 1 160px', maxWidth: 320 }}>Ask for help</button>
+        <NeedHelpButton recipients={recipients} onAddTodo={onAddTodo} onAskFriend={() => setView({ name: 'ask' })} style={{ width: 'auto', flex: '1 1 160px', maxWidth: 320 }} />
+        <button onClick={() => setView({ name: 'ask' })} style={{ ...secondary, width: 'auto', flex: '1 1 160px', maxWidth: 320 }}>Ask someone I know</button>
         {helpers.length > 0 && <button onClick={() => setView({ name: 'helpers' })} style={{ ...quiet, width: 'auto' }}>My helpers</button>}
       </div>
 
