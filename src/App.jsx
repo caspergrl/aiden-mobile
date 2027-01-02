@@ -7,7 +7,8 @@ import AuthScreen from './AuthScreen';
 import VerifyEmailScreen from './VerifyEmailScreen';
 import { ensureVerifiedToken } from './sendVerification';
 import { SAMPLE_RECIPIENT, SAMPLE_TODO, SAMPLE_BADGE_STYLE } from './sampleData';
-import { finishEpicSignIn } from './epic';
+import { finishEpicSignIn, readEpicReturn } from './epic';
+import { MedicationPhotosButton } from './MedicationScan';
 import EpicImport, { EpicAccounts, EpicButton, useEpicAccounts } from './EpicImport';
 import EmptyState from './EmptyState';
 import { getFunctions, httpsCallable } from 'firebase/functions';
@@ -1323,6 +1324,13 @@ function MedSheet({ initial, recipientId, recipients, onSave, onDelete, onClose 
             style={{ width:'100%', background:'#f7f5f2', border:`1px solid ${C.border}`, borderRadius:10, padding:'10px 12px', fontSize:15, fontFamily:sans, color:C.text, outline:'none', boxSizing:'border-box', resize:'none' }} />
         </div>
 
+        {initial && (
+          <label style={{ display:'flex', alignItems:'center', gap:10, minHeight:44, marginBottom:12, fontSize:15, fontFamily:sans, color:C.text, cursor:'pointer' }}>
+            <input type="checkbox" checked={form.active !== false} onChange={e => set('active', e.target.checked)} style={{ width:20, height:20, accentColor:C.roseDark }} />
+            Currently taking this medication
+          </label>
+        )}
+
         <SheetFooter>
           <button onClick={() => checkMed() && onSave(form)}
             style={{ flex:1, background:`linear-gradient(135deg,${C.rose},${C.roseDark})`, color:'white', border:'none', borderRadius:14, padding:'13px 0', fontSize:15, fontWeight:700, fontFamily:sans, cursor:'pointer' }}>
@@ -1458,6 +1466,10 @@ function TodayMedsView({ medications, recipients, medLog, syncState, userId, sha
                       <p style={{ fontSize:12, color:C.muted, fontFamily:sans, marginTop:2 }}>
                         {dose.time}{dose.r ? ` · ${dose.r.nickname || dose.r.name.split(' ')[0]}` : ''}
                       </p>
+                      {/* Listed every day, but not taken every day */}
+                      {['Other', 'Weekly', 'As needed'].includes(dose.med.frequency) && (
+                        <p style={{ fontSize:12, color:C.text, fontFamily:sans, marginTop:2, overflowWrap:'anywhere' }}>{(dose.med.frequency === 'Other' && dose.med.notes) || dose.med.frequency}</p>
+                      )}
                       {dose.status !== 'pending' && (
                         <p style={{ fontSize:12, color:C.muted, fontFamily:sans, marginTop:2 }}>
                           {dose.status === 'taken' ? 'Taken' : 'Skipped'} · {new Date(dose.entry.loggedAt).toLocaleTimeString('en-US', { hour:'numeric', minute:'2-digit' })}
@@ -2256,7 +2268,7 @@ function RecipientProfile({ r, onEpicImport, onAddEvent, canEdit = true, onBack,
     setGuidanceError('');
     const age = calcAge(data.birthdate) ?? data.age;
     const mobLabels = mobilityArr.map(v => MOBILITY_OPTIONS.find(o => o.value === v)?.label ?? v);
-    const recipMeds = medications.filter(m => m.recipientId === data.id);
+    const recipMeds = medications.filter(m => m.recipientId === data.id && m.active !== false);
     const facilityLabel = FACILITY_TYPES.find(f => f.value === data.facilityType)?.label;
     const livingSituation = facilityLabel
       ? `Care setting: ${facilityLabel}`
@@ -2642,7 +2654,8 @@ function RecipientProfile({ r, onEpicImport, onAddEvent, canEdit = true, onBack,
 
             {/* Medications — rich med objects from Firestore */}
             {(() => {
-              const recipMeds = medications.filter(m => m.recipientId === data.id);
+              const recipMeds = medications.filter(m => m.recipientId === data.id)
+                .sort((a, b) => (a.active === false) - (b.active === false)); // stopped ones last
               return (
                 <Card style={{ marginBottom: 16 }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
@@ -2658,7 +2671,8 @@ function RecipientProfile({ r, onEpicImport, onAddEvent, canEdit = true, onBack,
                   )}
                   {recipMeds.map((med, i) => {
                     const days     = daysUntil(med.refillDate);
-                    const refillSoon = days !== null && days <= 14;
+                    const stopped  = med.active === false;
+                    const refillSoon = !stopped && days !== null && days <= 14;
                     const isLast   = i === recipMeds.length - 1;
                     return (
                       <div key={med.id} style={rowStyle(isLast)}>
@@ -2667,11 +2681,13 @@ function RecipientProfile({ r, onEpicImport, onAddEvent, canEdit = true, onBack,
                         </div>
                         <div style={{ flex:1, minWidth:0 }}>
                           <p style={{ fontSize:15, fontWeight:600, color:C.text, fontFamily:sans, lineHeight:1.2 }}>
-                            {med.name}{med.dosage ? <span style={{ fontWeight:400, color:C.muted }}> {med.dosage}</span> : null}
+                            {med.name}{med.dosage ? <span style={{ fontWeight:400, color:C.muted }}> {med.dosage}</span> : null}{stopped && <span style={{ fontWeight:600, color:C.muted }}> · Stopped</span>}
                           </p>
                           <p style={{ fontSize:12, color:C.muted, fontFamily:sans, marginTop:2 }}>
-                            {med.frequency}{med.times?.length ? ` · ${med.times.join(', ')}` : ''}
+                            {/* "Other" says nothing by itself: the schedule is in the notes */}
+                            {[med.frequency === 'Other' && med.notes ? '' : med.frequency, med.times?.join(', ')].filter(Boolean).join(' · ')}
                           </p>
+                          {med.notes && <p style={{ fontSize:12, color:C.muted, fontFamily:sans, marginTop:2, overflowWrap:'anywhere' }}>{med.notes}</p>}
                           {refillSoon && (
                             <p style={{ fontSize:12, color: days <= 7 ? C.coral : C.muted, fontFamily:sans, marginTop:2, fontWeight:600 }}>
                               <RefreshCw size={10} style={{ marginRight:3 }}/>
@@ -2686,6 +2702,11 @@ function RecipientProfile({ r, onEpicImport, onAddEvent, canEdit = true, onBack,
                       </div>
                     );
                   })}
+                  {canEdit && (
+                    <div style={{ marginTop: 12 }}>
+                      <MedicationPhotosButton recipient={data} medications={recipMeds} onAdd={onAddMed} onUpdate={(id, changes) => onUpdateMed({ ...changes, id })} />
+                    </div>
+                  )}
                 </Card>
               );
             })()}
@@ -5231,11 +5252,9 @@ function AccountApp() {
         const { Browser }     = await import('@capacitor/browser');
         const handler = await CapApp.addListener('appUrlOpen', async ({ url }) => {
           try {
-            const parsed = new URL(url);
-            const code   = parsed.searchParams.get('code');
-            const state  = parsed.searchParams.get('state');
-            if (state === 'epic_connect') {
-              setPendingEpic({ code });
+            const answer = readEpicReturn(url);
+            if (answer) {
+              setPendingEpic(answer);
               await Browser.close();
             }
           } catch {}
@@ -5830,7 +5849,7 @@ function AccountApp() {
 
   // ── Medications CRUD ────────────────────────────────────────────────────────
   async function addMedication(data) {
-    if (!guardWrite()) return;
+    if (!guardWrite()) return false;
     const tempId = `temp_${crypto.randomUUID()}`;
     const entry  = { ...data, active: true, createdAt: new Date().toISOString() };
     setMedications(prev => [...prev, { ...entry, id: tempId }]);
@@ -5842,19 +5861,22 @@ function AccountApp() {
       } catch (e) {
         setMedications(prev => prev.filter(m => m.id !== tempId));
         saveFailed('this medication', e);
+        return false;
       }
     }
+    return true;
   }
   async function updateMedication(updated) {
-    if (!guardWrite()) return;
+    if (!guardWrite()) return false;
     const { id, ...data } = updated;
     setMedications(prev => prev.map(m => m.id === id ? { ...m, ...data } : m));
     if (user) {
       try {
         await updateDoc(sharedDocRef('medications', id), data);
-        logActivity('updated', 'medication', updated.name);
-      } catch (e) { saveFailed('this medication', e); }
+        logActivity('updated', 'medication', updated.name || medications.find(m => m.id === id)?.name);
+      } catch (e) { saveFailed('this medication', e); return false; }
     }
+    return true;
   }
   async function deleteMedication(id) {
     if (!guardWrite()) return;

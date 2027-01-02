@@ -174,7 +174,7 @@ function toAppointment(a) {
 
 // ── What could be added ───────────────────────────────────────────────────────
 const LATIN = s => norm(s).split(/[^a-z]+/).filter(w => w.length > 3);
-const alike = (a, b) => { const [x, y] = [LATIN(a), LATIN(b)]; return !!x.length && !!y.length && (y.includes(x[0]) || x.includes(y[0])); };
+export const alike = (a, b) => { const [x, y] = [LATIN(a), LATIN(b)]; return !!x.length && !!y.length && (y.includes(x[0]) || x.includes(y[0])); };
 const details = list => list.filter(Boolean).join(' · ');
 
 /**

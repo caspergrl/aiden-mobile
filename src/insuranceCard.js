@@ -64,13 +64,13 @@ export const cardsForGuidance = cards => (cards || []).map(c => `Insurance card 
 
 // ── Photos ───────────────────────────────────────────────────────────────────
 /** Shrinks a photo to a JPEG that is still sharp enough to read. */
-export async function preparePhoto(file) {
+export async function preparePhoto(file, maxSide = 1800) {
   if (file.size > 25 * 1024 * 1024) throw new Error('That photo is too large. Choose one under 25 MB.');
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();
     await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = reject; img.src = url; });
-    const scale  = Math.min(1, 1800 / Math.max(img.naturalWidth, img.naturalHeight));
+    const scale  = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
     const canvas = document.createElement('canvas');
     canvas.width  = Math.round(img.naturalWidth * scale);
     canvas.height = Math.round(img.naturalHeight * scale);
@@ -88,7 +88,7 @@ export async function preparePhoto(file) {
   }
 }
 
-const toBase64 = blob => new Promise((resolve, reject) => {
+export const toBase64 = blob => new Promise((resolve, reject) => {
   const reader = new FileReader();
   reader.onload  = () => resolve(reader.result.split(',')[1]);
   reader.onerror = reject;
