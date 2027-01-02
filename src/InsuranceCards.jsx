@@ -1,13 +1,16 @@
 import { aiAllowed } from './consent';
 import { useEffect, useId, useRef, useState } from 'react';
-import { Camera, ChevronRight, CreditCard, Loader2, Phone, Plus, Trash2, Upload } from 'lucide-react';
+import { Camera, ChevronRight, CreditCard, Loader2, Phone, Plus, Search, Trash2, Upload } from 'lucide-react';
 import { Sheet, primary, secondary, quiet, label, body, field } from './HelpCard';
 import { useFieldErrors, FieldError, ERROR_RED, requiredError } from './validation';
 import {
   SIDES, cardPhotoUrl, cardTitle, deleteCardPhotos, emptyCard, preparePhoto, readCard, uploadCardPhoto, withCard, withoutCard,
+  plansWithoutCard,
 } from './insuranceCard';
+import { PlansSheet } from './PlanPicker';
 
-// Photos of a care recipient's insurance cards, and what Aiden read from them.
+// Photos of a care recipient's insurance cards, what Aiden read from them, and
+// finding a plan by name.
 // Kept identical in the web and mobile apps.
 
 const MUTED = '#71656B';
@@ -16,11 +19,12 @@ const ROSE = '#904848';
 const SIDE_NAME = { front: 'Front', back: 'Back' };
 const link = { minHeight: 44, display: 'inline-flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', padding: '0 4px', color: ROSE, fontSize: 15, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer' };
 const heading = { fontSize: 17, fontWeight: 600, color: TEXT, margin: '24px 0 12px' };
+const action = { ...secondary, flex: '1 1 160px', width: 'auto', fontSize: 15, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 };
 const onPhone = () => window.matchMedia?.('(pointer: coarse)').matches;
 
 /** `onSave(changes)` saves changes on the recipient and resolves to true if it worked. */
 export default function InsuranceCards({ uid, orgId = null, author = {}, recipient, canEdit = true, onSave }) {
-  const [open, setOpen] = useState(null); // { name: 'view' | 'edit', id? }
+  const [open, setOpen] = useState(null); // { name: 'view' | 'edit' | 'plans', id? }
   const cards = recipient.insuranceCards || [];
   const card  = cards.find(c => c.id === open?.id);
   const who   = recipient.nickname || recipient.name?.split(' ')[0] || 'their';
@@ -45,12 +49,18 @@ export default function InsuranceCards({ uid, orgId = null, author = {}, recipie
         </div>
       )}
       {canEdit && (
-        <button type="button" onClick={() => setOpen({ name: 'edit' })} style={{ ...link, marginTop: 4 }}>
-          {cards.length ? <Plus size={16} aria-hidden="true" /> : <Camera size={16} aria-hidden="true" />}
-          {cards.length ? 'Add another card' : 'Add insurance card'}
-        </button>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: cards.length ? 12 : 0 }}>
+          <button type="button" onClick={() => setOpen({ name: 'edit' })} style={action}>
+            {cards.length ? <Plus size={17} aria-hidden="true" /> : <Camera size={17} aria-hidden="true" />}
+            {cards.length ? 'Add another card' : 'Add insurance card'}
+          </button>
+          <button type="button" onClick={() => setOpen({ name: 'plans' })} style={action}>
+            <Search size={17} aria-hidden="true" />{plansWithoutCard(recipient).length ? 'Find or remove plans' : 'Find a plan'}
+          </button>
+        </div>
       )}
 
+      {open?.name === 'plans' && <PlansSheet recipient={recipient} who={who} onClose={close} onSave={onSave} />}
       {open?.name === 'view' && card && (
         <ViewCard card={card} who={who} canEdit={canEdit} onClose={close} onEdit={() => setOpen({ name: 'edit', id: card.id })}
           onRemove={async () => {

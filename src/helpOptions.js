@@ -2,6 +2,7 @@
 // Medicare's list of home health agencies. (This file is the same in the web and
 // mobile apps.)
 import { LOCAL_HELP_URL } from './localHelpUrl';
+import { planCovers } from './insurancePlans';
 
 export const NEEDS = [
   { id: 'medical',   title: 'Nursing or therapy at home', hint: 'After a hospital stay, or for wounds, medicines or rehab' },
@@ -21,6 +22,8 @@ export function coverageOf(recipient) {
   const found = new Set();
   const words = [...(recipient?.insurancePlans || []), ...(recipient?.insuranceCards || []).map(c => [c.insurer, c.planName, c.planType].join(' '))];
   for (const w of words) {
+    const covers = planCovers(w); // a plan found by searching says what kind it is
+    if (covers) { covers.forEach(c => found.add(c)); continue; }
     if (/advantage|part c\b/i.test(w) || w === 'humana') found.add('advantage');
     else if (/medicaid|medi-?cal\b/i.test(w)) found.add('medicaid');
     else if (/medigap|supplement|medicare/i.test(w)) found.add('medicare');

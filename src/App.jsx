@@ -14,6 +14,8 @@ import { getFunctions, httpsCallable } from 'firebase/functions';
 import HelpCard, { Sheet, primary, secondary, body } from './HelpCard';
 import { NeedHelpCard } from './LocalHelp';
 import InsuranceCards from './InsuranceCards';
+import { PlanPicker } from './PlanPicker';
+import { planAbout, planDetail, planName } from './insurancePlans';
 import SectionSelect from './SectionSelect';
 import { cardsForGuidance, plansWithoutCard } from './insuranceCard';
 import ChatTab, { newChat } from './ChatTab';
@@ -207,7 +209,7 @@ function Avatar({ r, size = 44 }) {
 }
 
 function Pill({ label, color }) {
-  return <span style={{ background: color + "16", color, borderRadius: 20, padding: "3px 10px", fontSize: 12, fontWeight: 600, fontFamily: sans, whiteSpace: "nowrap" }}>{label}</span>;
+  return <span style={{ background: color + "16", color, borderRadius: 20, padding: "3px 10px", fontSize: 12, fontWeight: 600, fontFamily: sans, whiteSpace: "nowrap", maxWidth: "100%", overflow: "hidden", textOverflow: "ellipsis" }}>{label}</span>;
 }
 
 function Card({ children, style = {} }) {
@@ -1730,7 +1732,7 @@ function RecipientsPage({ recipients, onSelect, onBack, onAdd, onDelete }) {
                   {(() => { const a = calcAge(r.birthdate) ?? r.age; return a ? `Age ${a}` : ""; })()}{(() => { const a = calcAge(r.birthdate) ?? r.age; return a && r.conditions?.length ? " · " : ""; })()}{r.conditions?.[0] ?? ""}{r.conditions?.length > 1 ? ` +${r.conditions.length - 1}` : ""}
                 </p>
                 <div style={{ display: "flex", gap: 5, flexWrap: "wrap", alignItems: "center" }}>
-                  {(r.insurancePlans ?? []).map(p => INSURANCE_INFO[p] ? <Pill key={p} label={INSURANCE_INFO[p].shortName} color={INSURANCE_INFO[p].color} /> : <Pill key={p} label={`🛡️ ${p}`} color={C.muted} />)}
+                  {(r.insurancePlans ?? []).map(p => INSURANCE_INFO[p] ? <Pill key={p} label={INSURANCE_INFO[p].shortName} color={INSURANCE_INFO[p].color} /> : <Pill key={p} label={`🛡️ ${planName(p)}`} color={C.muted} />)}
                   {(Array.isArray(r.mobility) ? r.mobility : (r.mobility ? [r.mobility] : [])).map(m => (
                     m === 'bedridden' ? <Pill key={m} label="🛏 Bedridden" color={C.muted} /> :
                     m === 'wheelchair' ? <Pill key={m} label="♿ Wheelchair" color={C.muted} /> :
@@ -1769,6 +1771,11 @@ function RecipientsPage({ recipients, onSelect, onBack, onAdd, onDelete }) {
                 <EditInput value={form.relationship} onChange={v => setForm(f => ({ ...f, relationship: v }))} placeholder="Relationship" />
               </div>
               <RecipientInfoFields values={form} onChange={u => setForm(f => ({ ...f, ...u }))} errors={addErrors} />
+              <section aria-label="Insurance" style={{ border: `1px solid ${C.border}`, borderRadius: 14, padding: 16 }}>
+                <p style={{ fontSize: 14, fontWeight: 700, color: C.text, fontFamily: sans, marginBottom: 12 }}>Insurance</p>
+                <PlanPicker plans={form.insurancePlans} onChange={v => setForm(f => ({ ...f, insurancePlans: v }))} state={form.state} />
+                <p style={{ fontSize: 13, color: C.muted, fontFamily: sans, marginTop: 8 }}>You can add photos of their card once they're saved.</p>
+              </section>
               <div>
                 <p style={{ fontSize: 12, color: C.muted, fontFamily: sans, marginBottom: 6 }}>Is {form.name.trim() || "this person"} at a care facility?</p>
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
@@ -1911,102 +1918,6 @@ function SaveCancelRow({ onSave, onCancel, col }) {
     <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
       <button onClick={onSave} style={{ flex: 1, background: col, border: "none", borderRadius: 12, padding: "9px 0", color: "white", fontSize: 14, fontWeight: 600, fontFamily: sans, cursor: "pointer" }}>Save</button>
       <button onClick={onCancel} style={{ flex: 1, background: C.bg, border: "none", borderRadius: 12, padding: "9px 0", color: C.muted, fontSize: 14, fontWeight: 600, fontFamily: sans, cursor: "pointer" }}>Cancel</button>
-    </div>
-  );
-}
-
-// ─── Mobile Insurance Modal ─────────────────────────────────────────────────────
-function MobileInsuranceModal({ recipient, onClose, onSave }) {
-  const predefined = Object.keys(INSURANCE_INFO);
-  const [checkedIds, setCheckedIds] = useState(
-    (recipient.insurancePlans || []).filter(p => predefined.includes(p))
-  );
-  const [customPlans, setCustomPlans] = useState(
-    (recipient.insurancePlans || []).filter(p => !predefined.includes(p))
-  );
-  const [customInput, setCustomInput] = useState('');
-
-  function togglePredefined(key) {
-    setCheckedIds(prev => prev.includes(key) ? prev.filter(x => x !== key) : [...prev, key]);
-  }
-  function addCustom() {
-    const name = customInput.trim();
-    if (name && !customPlans.includes(name)) setCustomPlans(prev => [...prev, name]);
-    setCustomInput('');
-  }
-  function removeCustom(name) { setCustomPlans(prev => prev.filter(x => x !== name)); }
-  function handleSave() {
-    onSave({ ...recipient, insurancePlans: [...checkedIds, ...customPlans] });
-    onClose();
-  }
-
-  return (
-    <div style={{ position: "fixed", inset: 0, zIndex: 200, display: "flex", flexDirection: "column", justifyContent: "flex-end" }}>
-      <div style={{ position: "absolute", inset: 0, background: "rgba(38,32,26,0.5)" }} onClick={onClose} />
-      <div style={{ position: "relative", background: C.card, borderRadius: "22px 22px 0 0", padding: "22px 18px 0", zIndex: 1, maxHeight: "90vh", overflowY: "auto" }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 18 }}>
-          <p style={{ fontSize: 18, fontWeight: 600, color: C.text, fontFamily: serif }}>Insurance Plans</p>
-          <button onClick={onClose} style={{ background: C.bg, border: "none", borderRadius: "50%", width: 32, height: 32, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer" }}>
-            <X size={15} color={C.muted} />
-          </button>
-        </div>
-        <p style={{ fontSize: 14, color: C.muted, marginBottom: 18, fontFamily: sans }}>Select plans or add a custom plan for {recipient.nickname || recipient.name.split(' ')[0]}.</p>
-
-        {/* Predefined plans */}
-        <div style={{ display: "flex", flexDirection: "column", gap:8, marginBottom: 20 }}>
-          {Object.entries(INSURANCE_INFO).map(([key, info]) => {
-            const active = checkedIds.includes(key);
-            return (
-              <button key={key} onClick={() => togglePredefined(key)}
-                style={{ display: "flex", alignItems: "center", gap: 12, padding: "12px 14px", background: active ? info.bg : C.bg, border: `2px solid ${active ? info.color : C.border}`, borderRadius: 16, cursor: "pointer", textAlign: "left", width: "100%", transition: "all 0.15s" }}>
-                <span style={{ fontSize: 20, flexShrink: 0 }}>{info.emoji}</span>
-                <div style={{ flex: 1 }}>
-                  <p style={{ fontSize: 15, fontWeight: 600, color: C.text, fontFamily: sans }}>{info.name}</p>
-                  <p style={{ fontSize: 12, color: C.muted, fontFamily: sans }}>{info.parts[0].name}</p>
-                </div>
-                <div style={{ width: 20, height: 20, borderRadius: "50%", background: active ? info.color : "transparent", border: `2px solid ${active ? info.color : C.border}`, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                  {active && <Check size={11} color="#fff" />}
-                </div>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Custom plans */}
-        <div style={{ borderTop: `1px solid ${C.bg}`, paddingTop: 16 }}>
-          <p style={{ fontSize: 14, fontWeight: 700, color: C.muted, fontFamily: sans, marginBottom: 10 }}>Custom plans</p>
-          {customPlans.length > 0 && (
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 7, marginBottom: 12 }}>
-              {customPlans.map(name => (
-                <span key={name} style={{ display: "flex", alignItems: "center", gap: 5, background: C.bg, border: `1px solid ${C.border}`, borderRadius: 20, padding: "4px 10px", fontSize: 13, fontWeight: 600, color: C.text, fontFamily: sans }}>
-                  🛡️ {name}
-                  <button onClick={() => removeCustom(name)} style={{ background: "none", border: "none", cursor: "pointer", padding: 0, display: "flex", alignItems: "center", color: C.muted }}>
-                    <X size={12} />
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
-          <div style={{ display: "flex", gap: 8 }}>
-            <input
-              value={customInput}
-              onChange={e => setCustomInput(e.target.value)}
-              onKeyDown={e => { if (e.key === "Enter") addCustom(); }}
-              placeholder="Type any plan name…"
-              style={{ flex: 1, border: `1.5px solid ${C.border}`, borderRadius: 12, padding: "9px 12px", fontSize: 15, color: C.text, fontFamily: sans, outline: "none", background: "#fff" }}
-            />
-            <button onClick={addCustom} disabled={!customInput.trim()}
-              style={{ background: customInput.trim() ? C.rose : C.border, color: "#fff", border: "none", borderRadius: 12, padding: "9px 14px", fontWeight: 700, fontFamily: sans, cursor: customInput.trim() ? "pointer" : "default", fontSize: 14, flexShrink: 0 }}>
-              Add
-            </button>
-          </div>
-        </div>
-
-        <SheetFooter padX={18} padBottom={36}><button onClick={handleSave}
-          style={{ width: "100%", background: `linear-gradient(135deg, ${C.rose}, #7a3a3a)`, border: "none", borderRadius: 16, padding: "14px 0", color: "#fff", fontSize: 15, fontWeight: 700, fontFamily: sans, cursor: "pointer" }}>
-          Save Plans
-        </button></SheetFooter>
-      </div>
     </div>
   );
 }
@@ -2174,7 +2085,6 @@ function RecipientProfile({ r, onEpicImport, onAddEvent, canEdit = true, onBack,
   const [showWeeklyCareSetup, setShowWeeklyCareSetup] = useState(false);
   const [weeklyCareSelection, setWeeklyCareSelection] = useState(['Wash hair', 'Change bedding', 'Trim nails']);
   const [weeklyCareCustom, setWeeklyCareCustom] = useState('');
-  const [showInsuranceModal, setShowInsuranceModal] = useState(false);
   const [showChangeSheet, setShowChangeSheet]       = useState(false);
   const [teamSheet, setTeamSheet]                   = useState(false); // false | 'new' | member being edited
   const [removingMember, setRemovingMember]         = useState(null);
@@ -2408,14 +2318,6 @@ function RecipientProfile({ r, onEpicImport, onAddEvent, canEdit = true, onBack,
 
   return (
     <div>
-      {/* ── Manage Insurance Modal ──────────────────────────────────────────── */}
-      {showInsuranceModal && (
-        <MobileInsuranceModal
-          recipient={data}
-          onClose={() => setShowInsuranceModal(false)}
-          onSave={updated => { save({ insurancePlans: updated.insurancePlans }); }}
-        />
-      )}
       {confirmDelete && (
         <Sheet title={`Remove ${data.nickname || data.name.split(" ")[0]}?`} onClose={() => setConfirmDelete(false)}>
           <p style={{ ...body, fontSize: 16, color: C.text }}>
@@ -2806,12 +2708,9 @@ function RecipientProfile({ r, onEpicImport, onAddEvent, canEdit = true, onBack,
             <Card style={{ marginBottom: 16 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
                 <SectionLabel>Insurance Plans</SectionLabel>
-                <button onClick={() => setShowInsuranceModal(true)} style={{ background: "none", border: "none", color: col, fontSize: 13, fontFamily: sans, fontWeight: 600, cursor: "pointer", display: "flex", alignItems: "center", gap: 3, marginTop: -12 }}>
-                  <Pencil size={12} /> Manage
-                </button>
               </div>
               {(data.insurancePlans ?? []).length === 0 && !data.insuranceCards?.length
-                ? <EmptyState size="sm" icon={Shield} title="No insurance yet" body="Add a photo of the card below, or choose a plan yourself." actionLabel="Choose a plan" onAction={() => setShowInsuranceModal(true)} />
+                ? <EmptyState size="sm" icon={Shield} title="No insurance yet" body={canEdit ? "Add photos of the card, or search for the plan by name." : undefined} />
                 : plansWithoutCard(data).map((key, idx, shown) => {
                     const info = INSURANCE_INFO[key];
                     const isLast = idx === shown.length - 1;
@@ -2819,8 +2718,8 @@ function RecipientProfile({ r, onEpicImport, onAddEvent, canEdit = true, onBack,
                       <div key={key} style={{ ...rowStyle(isLast), alignItems: "center" }}>
                         <span style={{ fontSize: 18, marginRight: 10 }}>{info ? info.emoji : "🛡️"}</span>
                         <div style={{ flex: 1 }}>
-                          <p style={{ fontSize: 15, fontWeight: 600, color: C.text, fontFamily: sans }}>{info ? info.name : key}</p>
-                          <p style={{ fontSize: 13, color: info ? info.color : C.muted, fontFamily: sans, fontWeight: 600 }}>{info ? info.parts[0].name : "Custom plan"}</p>
+                          <p style={{ fontSize: 15, fontWeight: 600, color: C.text, fontFamily: sans }}>{info ? info.name : planName(key)}</p>
+                          <p style={{ fontSize: 13, color: info ? info.color : C.muted, fontFamily: sans, fontWeight: 600 }}>{info ? info.parts[0].name : planDetail(key)}</p>
                         </div>
                       </div>
                     );
@@ -4825,7 +4724,8 @@ function InsuranceTab({ recipients }) {
             <div style={{ display: "flex", gap: 14, alignItems: "center", paddingBottom: 18 }}>
               <span style={{ fontSize: 40 }}>🛡️</span>
               <div>
-                <h2 style={{ fontSize: 20, fontWeight: 600, fontFamily: serif, color: C.text }}>{sel}</h2>
+                <h2 style={{ fontSize: 20, fontWeight: 600, fontFamily: serif, color: C.text }}>{planName(sel)}</h2>
+                <p style={{ fontSize: 14, color: C.muted, fontFamily: sans }}>{planDetail(sel)}</p>
                 <div style={{ display: "flex", gap: 6, marginTop: 6 }}>
                   {covered.map(r => <span key={r.id} style={{ background: rColor(r.id) + "18", color: rColor(r.id), borderRadius: 20, padding: "3px 10px", fontSize: 12, fontFamily: sans, fontWeight: 600 }}>{r.nickname}</span>)}
                 </div>
@@ -4834,7 +4734,7 @@ function InsuranceTab({ recipients }) {
           </div>
           <div style={{ padding: "18px 18px" }}>
             <Card>
-              <p style={{ fontSize: 14, color: C.muted, lineHeight: 1.7, fontFamily: sans }}>This is a custom insurance plan. Contact your insurance provider directly for coverage details.</p>
+              <p style={{ fontSize: 14, color: C.muted, lineHeight: 1.7, fontFamily: sans }}>{planAbout(sel)}</p>
             </Card>
           </div>
         </div>
@@ -4892,7 +4792,7 @@ function InsuranceTab({ recipients }) {
         const color   = info ? info.color : "#62626F";
         const bg      = info ? info.bg    : "#f4f4f8";
         const emoji   = info ? info.emoji : "🛡️";
-        const name    = info ? info.name  : planId;
+        const name    = info ? info.name  : planName(planId);
         return (
           <button key={planId} onClick={() => setSel(planId)} style={{ width: "100%", background: C.card, border: "none", borderRadius:20, padding:16, textAlign: "left", cursor: "pointer", marginBottom: 12, display: "flex", alignItems: "center", gap: 14, boxShadow: CARD_SHADOW }}>
             <div style={{ width: 52, height: 52, background: bg, borderRadius: 16, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 26, flexShrink: 0 }}>{emoji}</div>
@@ -5076,7 +4976,7 @@ function CareTab({ onEpicImport, embedded = false, recipients, onSelect, onAdd, 
                 {(() => { const a = calcAge(r.birthdate) ?? r.age; return a ? `Age ${a}` : ""; })()}{(() => { const a = calcAge(r.birthdate) ?? r.age; return a && r.conditions?.length ? " · " : ""; })()}{r.conditions?.[0] ?? ""}{r.conditions?.length > 1 ? ` +${r.conditions.length - 1}` : ""}
               </p>
               <div style={{ display:"flex", gap:5, flexWrap:"wrap", alignItems:"center" }}>
-                {(r.insurancePlans ?? []).map(p => INSURANCE_INFO[p] ? <Pill key={p} label={INSURANCE_INFO[p].shortName} color={INSURANCE_INFO[p].color}/> : <Pill key={p} label={`🛡️ ${p}`} color={C.muted}/>)}
+                {(r.insurancePlans ?? []).map(p => INSURANCE_INFO[p] ? <Pill key={p} label={INSURANCE_INFO[p].shortName} color={INSURANCE_INFO[p].color}/> : <Pill key={p} label={`🛡️ ${planName(p)}`} color={C.muted}/>)}
                 {(Array.isArray(r.mobility) ? r.mobility : (r.mobility ? [r.mobility] : [])).map(m => (
                   m === 'bedridden' ? <Pill key={m} label="🛏 Bedridden" color={C.muted}/> :
                   m === 'wheelchair' ? <Pill key={m} label="♿ Wheelchair" color={C.muted}/> :
@@ -5115,6 +5015,11 @@ function CareTab({ onEpicImport, embedded = false, recipients, onSelect, onAdd, 
                 <EditInput value={form.relationship} onChange={v => setForm(f=>({...f,relationship:v}))} placeholder="Relationship"/>
               </div>
               <RecipientInfoFields values={form} onChange={u => setForm(f => ({ ...f, ...u }))} errors={addErrors} />
+              <section aria-label="Insurance" style={{ border: `1px solid ${C.border}`, borderRadius: 14, padding: 16 }}>
+                <p style={{ fontSize: 14, fontWeight: 700, color: C.text, fontFamily: sans, marginBottom: 12 }}>Insurance</p>
+                <PlanPicker plans={form.insurancePlans} onChange={v => setForm(f => ({ ...f, insurancePlans: v }))} state={form.state} />
+                <p style={{ fontSize: 13, color: C.muted, fontFamily: sans, marginTop: 8 }}>You can add photos of their card once they're saved.</p>
+              </section>
               <div>
                 <p style={{ fontSize:12, color:C.muted, fontFamily:sans, marginBottom:6 }}>Is {form.name.trim() || "this person"} at a care facility?</p>
                 <div style={{ display:"flex", flexWrap:"wrap", gap:6 }}>
