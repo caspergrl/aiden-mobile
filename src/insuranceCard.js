@@ -5,6 +5,7 @@ import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage
 import { getFunctions, httpsCallable } from 'firebase/functions';
 import { storage } from './firebase';
 import { spacePath } from './space';
+import { samePlanName } from './insurancePlans';
 
 export const SIDES = ['front', 'back'];
 export const CARD_FIELDS = ['insurer', 'planName', 'planType', 'memberName', 'memberId', 'groupNumber', 'rxBin', 'rxPcn', 'rxGroup', 'effectiveDate', 'costs', 'notes'];
@@ -37,7 +38,8 @@ export function withCard(recipient, card) {
   const cards = recipient.insuranceCards || [];
   const old   = cards.find(c => c.id === card.id);
   const others = cards.filter(c => c.id !== card.id);
-  const wanted = planFor(card);
+  // A plan already found by searching is the same plan, not another one
+  const wanted = (recipient.insurancePlans || []).find(p => samePlanName(p, cardTitle(card)) || samePlanName(p, card.planName)) || planFor(card);
   const samePlan = old?.plan === wanted;
   const plans  = samePlan ? (recipient.insurancePlans || []) : withoutPlan(recipient.insurancePlans || [], others, old);
   const listed = plans.find(p => p.toLowerCase() === wanted.toLowerCase());
