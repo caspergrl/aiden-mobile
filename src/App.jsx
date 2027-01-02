@@ -8,7 +8,7 @@ import VerifyEmailScreen from './VerifyEmailScreen';
 import { ensureVerifiedToken } from './sendVerification';
 import { SAMPLE_RECIPIENT, SAMPLE_TODO, SAMPLE_BADGE_STYLE } from './sampleData';
 import { finishEpicSignIn, readEpicReturn } from './epic';
-import { MedicationPhotosButton } from './MedicationScan';
+import { MedicationPhotos, MedicationPhotosButton, PhotoButton } from './MedicationScan';
 import EpicImport, { EpicAccounts, EpicButton, useEpicAccounts } from './EpicImport';
 import EmptyState from './EmptyState';
 import { getFunctions, httpsCallable } from 'firebase/functions';
@@ -1216,7 +1216,7 @@ function apptMs(a) {
 
 // ─── MEDICATION SHEET (add / edit) ────────────────────────────────────────────
 
-function MedSheet({ initial, recipientId, recipients, onSave, onDelete, onClose }) {
+function MedSheet({ onPhoto, initial, recipientId, recipients, onSave, onDelete, onClose }) {
   const [form, setForm] = useState({
     name: '', dosage: '', frequency: 'Once daily', times: ['8:00 AM'],
     prescribingDoctor: '', notes: '', refillDate: '', active: true,
@@ -1250,6 +1250,8 @@ function MedSheet({ initial, recipientId, recipients, onSave, onDelete, onClose 
           <h3 style={{ fontSize:18, fontWeight:600, fontFamily:serif, color:C.text }}>{initial ? 'Edit medication' : 'Add medication'}</h3>
           <button onClick={onClose} style={{ background:'none', border:'none', cursor:'pointer', padding:4 }}><X size={18} color={C.muted}/></button>
         </div>
+
+        {onPhoto && <div style={{ marginBottom:16 }}><PhotoButton onClick={onPhoto} /></div>}
 
         {(() => {
           const who = recipients.find(x => String(x.id) === String(form.recipientId));
@@ -2093,7 +2095,7 @@ function RecipientProfile({ r, onEpicImport, onAddEvent, canEdit = true, onBack,
   const [markGivenId, setMarkGivenId] = useState(null);
   const [markGivenNote, setMarkGivenNote] = useState('');
   const [justMarked, setJustMarked] = useState({});
-  const [medSheet, setMedSheet] = useState(null); // null | 'new' | med-object
+  const [medSheet, setMedSheet] = useState(null); // null | 'new' | 'photo' | med-object
   const [showWeeklyCareSetup, setShowWeeklyCareSetup] = useState(false);
   const [weeklyCareSelection, setWeeklyCareSelection] = useState(['Wash hair', 'Change bedding', 'Trim nails']);
   const [weeklyCareCustom, setWeeklyCareCustom] = useState('');
@@ -2710,8 +2712,12 @@ function RecipientProfile({ r, onEpicImport, onAddEvent, canEdit = true, onBack,
                 </Card>
               );
             })()}
-            {medSheet && (
+            {medSheet === 'photo' && (
+              <MedicationPhotos recipient={data} medications={medications.filter(m => m.recipientId === data.id)} onAdd={onAddMed} onUpdate={(id, changes) => onUpdateMed({ ...changes, id })} onClose={() => setMedSheet(null)} />
+            )}
+            {medSheet && medSheet !== 'photo' && (
               <MedSheet
+                onPhoto={medSheet === 'new' && canEdit ? () => setMedSheet('photo') : null}
                 initial={medSheet === 'new' ? null : medSheet}
                 recipientId={data.id}
                 recipients={[r]}

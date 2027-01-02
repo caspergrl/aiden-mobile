@@ -18,20 +18,24 @@ const row = { display: 'flex', alignItems: 'center', justifyContent: 'center', g
 const onPhone = () => window.matchMedia?.('(pointer: coarse)').matches;
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
+export const PhotoButton = ({ onClick, style }) => (
+  <button type="button" onClick={onClick} style={style || { ...secondary, ...row, fontSize: 15 }}>
+    <Camera size={style ? 14 : 17} aria-hidden="true" />Add from a photo
+  </button>
+);
+
 /** `onAdd(fields)` and `onUpdate(id, changes)` save one medication and resolve to true if it worked. */
 export function MedicationPhotosButton({ style, ...props }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} style={style || { ...secondary, ...row, fontSize: 15 }}>
-        <Camera size={style ? 14 : 17} aria-hidden="true" />Add from a photo
-      </button>
+      <PhotoButton onClick={() => setOpen(true)} style={style} />
       {open && <MedicationPhotos {...props} onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-function MedicationPhotos({ recipient, medications, onAdd, onUpdate, onClose }) {
+export function MedicationPhotos({ recipient, medications, onAdd, onUpdate, onClose }) {
   const [step, setStep] = useState('photos'); // 'photos' | 'whose' | 'review' | 'done'
   const [photos, setPhotos] = useState([]); // { id, blob, url }
   const [result, setResult] = useState(null);
