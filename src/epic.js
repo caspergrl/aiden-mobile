@@ -33,8 +33,10 @@ export function epicClientId() {
   return import.meta.env.VITE_EPIC_CLIENT_ID || '';
 }
 
-// Custom scheme used on native; web uses window.location.origin
-const NATIVE_RETURN = 'com.aiden.caregiverapp://oauth';
+// Epic doesn't accept the app's own address, so MyChart sends people to the
+// website, and the page there (MyChartReturn.jsx) opens the app again with the
+// answer. The code in it is useless without the verifier kept here.
+const NATIVE_RETURN = 'https://aidencare.co/account';
 
 async function isNativePlatform() {
   try {
@@ -70,13 +72,16 @@ export async function startEpicOAuth(uid, forWho = '') {
   const native      = await isNativePlatform();
   const redirectUri = native ? NATIVE_RETURN : window.location.origin;
   sessionStorage.setItem('epic_redirect_uri', redirectUri);
+  // Different every time, so the app only takes the answer to what it asked
+  const state = native ? `epic_app_${pkceGenerateVerifier()}` : 'epic_connect';
+  sessionStorage.setItem('epic_state', state);
   const params = new URLSearchParams({
     client_id:             epicClientId(),
     redirect_uri:          redirectUri,
     response_type:         'code',
     code_challenge:        challenge,
     code_challenge_method: 'S256',
-    state:                 'epic_connect',
+    state,
   });
   // Keep literal slashes in scope values — URLSearchParams encodes them as %2F which some Epic endpoints reject
   const scopeParam = EPIC_SCOPES.split(' ').join('+');
@@ -87,6 +92,22 @@ export async function startEpicOAuth(uid, forWho = '') {
   } else {
     window.location.href = authUrl;
   }
+}
+
+/**
+ * Reads the link that opened the app. Returns null if there's nothing to do, and
+ * no code if they chose not to share or it isn't the sign-in we started.
+ */
+export function readEpicReturn(link) {
+  let params;
+  try { params = new URL(link).searchParams; } catch { return null; }
+  const state = params.get('state') || '';
+  if (!state.startsWith('epic_app_')) return null;
+  const expected = sessionStorage.getItem('epic_state');
+  if (!expected) return null; // already answered: the page can open the app twice
+  if (state !== expected) return { code: null };
+  sessionStorage.removeItem('epic_state');
+  return { code: params.get('code') };
 }
 
 async function exchangeEpicCode(code, uid) {
